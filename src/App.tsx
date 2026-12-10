@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useState } from 'react'
+import { addMarket, listMarkets, touchProduct } from './lib/db'
+import type { Market } from './lib/types'
+import { MarketBar } from './components/MarketBar'
+import { ScanView } from './components/ScanView'
+import { ProductView } from './components/ProductView'
+import { HistoryView } from './components/HistoryView'
+import { MarketsView } from './components/MarketsView'
+import { DialogHost } from './components/Dialog'
+import { ARTIFACT, storage } from './lib/env'
+
+type Tab = 'scan' | 'history' | 'markets'
+const CURRENT_MARKET_KEY = 'meu-preco:mercado-atual'
+
+// localStorage pode não existir (ex.: página dentro do Claude).
+function readSaved(): string | undefined {
+  try {
+    return localStorage.getItem(CURRENT_MARKET_KEY) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+function writeSaved(id: string | undefined) {
+  try {
+    writeSaved(id)
+  } catch {
+    // sem persistência; segue só na memória
+  }
+}
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>('scan')
+  const [markets, setMarkets] = useState<Market[]>([])
+  const [currentMarketId, setCurrentMarketIdState] = useState<string | undefined>(
+    readSaved,
+  )
+  const [openBarcode, setOpenBarcode] = useState<string | null>(null)
+
+  const refreshMarkets = useCallback(async () => {
+    const list = await listMarkets()
+    setMarkets(list)
+    return list
+  }, [])
+
+  useEffect(() => {
+    refreshMarkets()
+  }, [refreshMarkets])
+
+  const setCurrentMarketId = useCallback((id: string | undefined) => {
+    setCurrentMarketIdState(id)
+    writeSaved(id)
+  }, [])
+
+  // Se o mercado atual foi apagado, limpa a seleção.
+  useEffect(() => {
+    if (currentMarketId && markets.length && !markets.some((m) => m.id === currentMarketId)) {
+      setCurrentMarketId(undefined)
+    }
+  }, [markets, currentMarketId, setCurrentMarketId])
+
+  const createMarket = useCallback(
+    async (name: string) => {
+      const m = await addMarket(name)
+      await refreshMarkets()
+      setCurrentMarketId(m.id)
+      return m
+    },
+    [refreshMarkets, setCurrentMarketId],
+  )
+
+  // Abrir um produto empilha uma entrada no histórico do navegador para o
+  // botão "voltar" do celular fechar a tela do produto.
+  const openProduct = useCallback((barcode: string) => {
+    setOpenBarcode(barcode)
+    try {
+      history.pushState({ produto: barcode }, '')
+    } catch {
+      // alguns ambientes (ex.: página dentro do Claude) não deixam mexer no histórico
+    }
+  }, [])
+
+  const closeProduct = useCallback(() => {
+    let viaHistory = false
+    try {
+      viaHistory = !!history.state?.produto
+    } catch {
+      // idem
+    }
+    if (viaHistory) history.back()
+    else setOpenBarcode(null)
+  }, [])
+
+  useEffect(() => {
+    const onPop = () => setOpenBarcode(null)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const onScanned = useCallback(
+    async (code: string) => {
+      navigator.vibrate?.(80)
+      await touchProduct(code)
+      openProduct(code)
+    },
+    [openProduct],
+  )
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <h1>Meu Preço</h1>
+        <MarketBar
+          markets={markets}
+          currentMarketId={currentMarketId}
+          onChange={setCurrentMarketId}
+          onCreate={createMarket}
+        />
+      </header>
+
+      <main className="content">
+        {(ARTIFACT || storage.volatile) && !openBarcode && tab === 'scan' && (
+          <p className="notice">
+            Versão de teste: {ARTIFACT ? 'a câmera ao vivo não funciona aqui, use "Ler de uma foto". ' : ''}
+            {storage.volatile ? 'Os dados somem ao fechar a página.' : ''}
+          </p>
+        )}
+        {openBarcode ? (
+          <ProductView
+            key={openBarcode}
+            barcode={openBarcode}
+            markets={markets}
+            currentMarketId={currentMarketId}
+            onCreateMarket={createMarket}
+            onClose={closeProduct}
+          />
+        ) : tab === 'scan' ? (
+          <ScanView onCode={onScanned} />
+        ) : tab === 'history' ? (
+          <HistoryView markets={markets} onOpen={openProduct} />
+        ) : (
+          <MarketsView
+            markets={markets}
+            currentMarketId={currentMarketId}
+            onSelect={setCurrentMarketId}
+            onChanged={refreshMarkets}
+          />
+        )}
+      </main>
+
+      <nav className="tabbar">
+        {(
+          [
+            ['scan', 'Escanear', '▦'],
+            ['history', 'Histórico', '☰'],
+            ['markets', 'Mercados', '⌂'],
+          ] as const
+        ).map(([id, label, icon]) => (
+          <button
+            key={id}
+            className={tab === id && !openBarcode ? 'active' : ''}
+            onClick={() => {
+              if (openBarcode) closeProduct()
+              setTab(id)
+            }}
+          >
+            <span aria-hidden="true">{icon}</span>
+            {label}
+          </button>
+        ))}
+      </nav>
+      <DialogHost />
+    </div>
+  )
+}
