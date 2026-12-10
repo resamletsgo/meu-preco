@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { askConfirm } from './Dialog'
-import { connect, disconnect, getSyncStatus, onSyncStatus, syncNow, type SyncStatus } from '../lib/sync'
+import { getGoogleClientId, getSyncStatus, loginWithGoogle, logout, onSyncStatus, syncNow, type SyncStatus } from '../lib/sync'
+import { googleSignedOut, renderGoogleButton } from '../lib/googleSignIn'
 
 function when(ts?: number) {
   if (!ts) return 'ainda não'
@@ -11,69 +12,85 @@ function when(ts?: number) {
     : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-/** Cartão "Nuvem" da aba Mercados: liga o aparelho ao banco na nuvem. */
-export function CloudSync({ onChanged }: { onChanged(): Promise<unknown> }) {
-  const [s, setS] = useState<SyncStatus>(getSyncStatus)
-  const [password, setPassword] = useState('')
+function GoogleLogin({ onChanged }: { onChanged(): Promise<unknown> }) {
+  const ref = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [ok, setOk] = useState('')
 
-  useEffect(() => onSyncStatus(setS), [])
-
-  if (!s.connected) {
-    return (
-      <form
-        className="card"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (password.length < 6) {
-            setErr('Use pelo menos 6 caracteres.')
-            return
-          }
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      try {
+        const clientId = await getGoogleClientId()
+        if (!alive) return
+        if (!clientId) {
+          setErr('O login com Google ainda não foi configurado na Vercel (GOOGLE_CLIENT_ID).')
+          return
+        }
+        if (!ref.current) return
+        await renderGoogleButton(ref.current, clientId, async (idToken) => {
           setBusy(true)
           setErr('')
           try {
-            await connect(password)
-            setPassword('')
+            const claimed = await loginWithGoogle(idToken)
+            if (claimed) setOk(`${claimed} registros da nuvem antiga passaram para sua conta Google.`)
             await onChanged()
           } catch (e) {
             setErr((e as Error).message)
           } finally {
             setBusy(false)
           }
-        }}
-      >
+        })
+      } catch (e) {
+        if (alive) setErr((e as Error).message)
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [onChanged])
+
+  return (
+    <>
+      <div ref={ref} className="google-btn" hidden={busy} />
+      {busy && <p className="muted small">Entrando…</p>}
+      {err && <p className="sync-error">{err}</p>}
+      {ok && <p className="ok">{ok}</p>}
+    </>
+  )
+}
+
+/** Cartão "Nuvem" da aba Mercados: entra com o Google e mostra a sincronização. */
+export function CloudSync({ onChanged }: { onChanged(): Promise<unknown> }) {
+  const [s, setS] = useState<SyncStatus>(getSyncStatus)
+  useEffect(() => onSyncStatus(setS), [])
+
+  if (!s.connected) {
+    return (
+      <div className="card">
         <h2>Nuvem</h2>
         <p className="muted small">
-          Guarde os dados num banco na nuvem para não perder nada ao trocar de celular ou limpar o navegador, e para
-          usar em mais de um aparelho. Na primeira vez, a senha que você escolher vira a senha do banco; nos outros
-          aparelhos, use a mesma.
+          {s.needsLogin
+            ? 'A nuvem agora usa a sua conta Google no lugar da senha. Entre para continuar sincronizando; os dados que já estavam na nuvem passam para a sua conta.'
+            : 'Entre com a sua conta Google para guardar os dados na nuvem, não perder nada ao trocar de celular ou limpar o navegador, e usar em mais de um aparelho.'}
         </p>
-        <div className="row">
-          <input
-            type="password"
-            autoComplete="current-password"
-            placeholder="Senha da nuvem"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <button type="submit" disabled={busy}>
-            {busy ? 'Conectando…' : 'Conectar'}
-          </button>
-        </div>
-        {err && <p className="sync-error">{err}</p>}
-      </form>
+        <GoogleLogin onChanged={onChanged} />
+      </div>
     )
   }
 
   return (
     <div className="card">
       <h2>Nuvem</h2>
+      {s.email && <p className="small">Conta: {s.email}</p>}
       <p className="muted small">
         {s.running
           ? 'Sincronizando…'
           : `Última sincronização: ${when(s.lastSyncAt)}.` +
-            (s.pending ? ` ${s.pending} ${s.pending === 1 ? 'alteração esperando' : 'alterações esperando'} para subir.` : ' Tudo salvo na nuvem.')}
+            (s.pending
+              ? ` ${s.pending} ${s.pending === 1 ? 'alteração esperando' : 'alterações esperando'} para subir.`
+              : ' Tudo salvo na nuvem.')}
       </p>
       {s.error && <p className="sync-error">{s.error}</p>}
       <div className="row">
@@ -83,12 +100,13 @@ export function CloudSync({ onChanged }: { onChanged(): Promise<unknown> }) {
         <button
           className="secondary"
           onClick={async () => {
-            if (await askConfirm('Desconectar este aparelho da nuvem? Os dados continuam aqui e na nuvem.')) {
-              await disconnect()
+            if (await askConfirm('Sair da conta neste aparelho? Os dados continuam aqui e na nuvem.')) {
+              await logout()
+              googleSignedOut()
             }
           }}
         >
-          Desconectar
+          Sair
         </button>
       </div>
     </div>

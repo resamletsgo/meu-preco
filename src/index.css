@@ -636,3 +636,9 @@ button.save-all {
   color: var(--danger);
   margin: 8px 0 0;
 }
+
+.google-btn {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+}
