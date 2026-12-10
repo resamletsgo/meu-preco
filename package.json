@@ -17,6 +17,7 @@
     "@zxing/library": "^0.23.0",
     "fake-indexeddb": "^6.2.9",
     "idb": "^8.0.4",
+    "jose": "^6.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tesseract.js": "^7.0.0"

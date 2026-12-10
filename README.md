@@ -14,18 +14,22 @@ App para usar no celular dentro do mercado: aponte a câmera para o código de b
 - **Histórico** de todos os produtos consultados, com busca por nome ou código.
 - **Nome do produto** preenchido automaticamente pelo [Open Food Facts](https://br.openfoodfacts.org/) quando o produto está lá (precisa de internet; se não achar, é só digitar).
 - **Cupom fiscal** (aba Cupom): lê o QR code da NFC-e e traz de uma vez todos os itens, o mercado (com CNPJ) e os preços. Antes de salvar, mostra uma tela de revisão para corrigir nome, quantidade, preço e a qual produto cada item corresponde, com a comparação de cada item com os preços já salvos e uma comparação geral (total da compra, quanto teria gasto comprando cada item no mercado mais barato e quanto os mesmos itens custariam em cada outro mercado). Se o QR não for lido, dá para ler o texto da foto (OCR, mais lento e menos preciso).
-- **Nuvem** (aba Mercados): guarda mercados, produtos, preços e cupons num banco Postgres gratuito (Neon) para não perder nada e usar em mais de um aparelho. Protegido por uma senha.
+- **Nuvem** (aba Mercados): entre com a conta Google e mercados, produtos, preços e cupons ficam guardados num banco Postgres gratuito (Neon), em qualquer aparelho em que você entrar com a mesma conta.
 - **Backup**: exporta e importa os dados em um arquivo JSON (aba Mercados).
 
 Os dados ficam primeiro no aparelho, no IndexedDB do navegador, e o app funciona sem internet. Se a nuvem estiver ligada, cada alteração entra numa fila e sobe para o banco quando houver internet. Fora isso, só saem do aparelho o código do produto na consulta de nome ao Open Food Facts e o endereço do QR code do cupom (veja abaixo).
 
-### Banco na nuvem (Neon pela Vercel)
+### Banco na nuvem (Neon pela Vercel) com login Google
 
-1. No painel da Vercel, abra o projeto **meu-preco** → aba **Storage** → **Create Database** → **Neon** (plano **Free**) → região São Paulo (`sa-east-1`) se aparecer → **Create** e depois **Connect** ao projeto. A Vercel cria a variável `DATABASE_URL` sozinha; não precisa de outra conta.
-2. Em **Deployments**, clique nos três pontinhos do último deploy → **Redeploy** (para a função enxergar a variável).
-3. No app, aba **Mercados** → **Nuvem**, escolha uma senha (mínimo 6 caracteres) e toque em **Conectar**. Tudo o que já está no celular sobe. A primeira senha usada vira a senha do banco; nos outros aparelhos, use a mesma.
+1. **Banco**: no painel da Vercel, projeto **meu-preco** → **Storage** → **Create Database** → **Neon** (Free) → **Connect**. A Vercel cria `DATABASE_URL` sozinha.
+2. **Login Google**: em [console.cloud.google.com](https://console.cloud.google.com/), crie um projeto, configure a **tela de consentimento OAuth** (Google Auth Platform → Branding/Público: tipo **Externo**, e adicione seu e-mail em **Usuários de teste**) e crie em **Clientes** um **ID do cliente OAuth** do tipo **Aplicativo da Web**, com `https://meu-preco-seven.vercel.app` em **Origens JavaScript autorizadas** (não precisa de URI de redirecionamento nem de chave secreta).
+3. Na Vercel, **Settings → Environment Variables**, crie `GOOGLE_CLIENT_ID` com o ID do cliente (termina em `.apps.googleusercontent.com`). Opcional: `ALLOWED_EMAILS` com os e-mails que podem entrar, separados por vírgula.
+4. **Deployments** → último deploy → **Redeploy**.
+5. No app, aba **Mercados** → **Nuvem** → **Fazer login com o Google**. Tudo o que já está no aparelho sobe.
 
-Como funciona: a função `api/sync.ts` recebe as alterações da fila e devolve o que mudou desde a última vez. Cada registro é guardado inteiro (JSON) na tabela `meu_preco_records`, que é criada sozinha; em caso de conflito vale a alteração mais recente. A senha fica guardada só como hash (PBKDF2).
+Como funciona: o botão do Google entrega ao app um "ID token" assinado. A função `api/sync.ts` confere a assinatura com as chaves públicas do Google e devolve uma sessão própria, guardada no aparelho até você sair. Cada registro é guardado inteiro (JSON) na tabela `meu_preco_data`, separado por conta, e em caso de conflito vale a alteração mais recente.
+
+Versão anterior com senha: os dados que já estavam na nuvem (tabela `meu_preco_records`) passam para a conta Google no primeiro login feito num aparelho que estava conectado com a senha (o app manda a senha sozinho). Isso acontece uma vez só.
 
 ### Como funciona a leitura do cupom
 
