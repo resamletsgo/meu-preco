@@ -4,6 +4,7 @@ import { normalizeCode, scanImageFile, startCameraScan, type CameraScan } from '
 
 interface Props {
   onCode(code: string): void
+  onReceipt?(): void
 }
 
 // Ao voltar para a câmera, ignora por alguns segundos o mesmo código que
@@ -11,7 +12,7 @@ interface Props {
 let lastCameraCode = ''
 const SAME_CODE_COOLDOWN_MS = 3000
 
-export function ScanView({ onCode }: Props) {
+export function ScanView({ onCode, onReceipt }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const scanRef = useRef<CameraScan | null>(null)
   const doneRef = useRef(false)
@@ -159,6 +160,12 @@ export function ScanView({ onCode }: Props) {
         />
         <button type="submit">Buscar</button>
       </form>
+
+      {onReceipt && (
+        <button className="secondary" onClick={onReceipt}>
+          🧾 Fez compras? Importe tudo pelo cupom fiscal
+        </button>
+      )}
     </section>
   )
 }

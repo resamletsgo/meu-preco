@@ -1,10 +1,11 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { newId } from './id'
-import type { Backup, Market, PriceEntry, Product } from './types'
+import type { Backup, ImportedReceipt, Market, PriceEntry, Product } from './types'
 
 interface MeuPrecoDB extends DBSchema {
   markets: { key: string; value: Market }
-  products: { key: string; value: Product; indexes: { byLastSeen: number } }
+  products: { key: string; value: Product; indexes: { byLastSeen: number; byAlias: string } }
+  receipts: { key: string; value: ImportedReceipt }
   prices: {
     key: string
     value: PriceEntry
@@ -15,14 +16,21 @@ interface MeuPrecoDB extends DBSchema {
 let dbPromise: Promise<IDBPDatabase<MeuPrecoDB>> | undefined
 
 function db() {
-  dbPromise ??= openDB<MeuPrecoDB>('meu-preco', 1, {
-    upgrade(d) {
-      d.createObjectStore('markets', { keyPath: 'id' })
-      const products = d.createObjectStore('products', { keyPath: 'barcode' })
-      products.createIndex('byLastSeen', 'lastSeenAt')
-      const prices = d.createObjectStore('prices', { keyPath: 'id' })
-      prices.createIndex('byBarcode', 'barcode')
-      prices.createIndex('byMarket', 'marketId')
+  dbPromise ??= openDB<MeuPrecoDB>('meu-preco', 2, {
+    upgrade(d, oldVersion, _newVersion, tx) {
+      if (oldVersion < 1) {
+        d.createObjectStore('markets', { keyPath: 'id' })
+        const products = d.createObjectStore('products', { keyPath: 'barcode' })
+        products.createIndex('byLastSeen', 'lastSeenAt')
+        const prices = d.createObjectStore('prices', { keyPath: 'id' })
+        prices.createIndex('byBarcode', 'barcode')
+        prices.createIndex('byMarket', 'marketId')
+      }
+      if (oldVersion < 2) {
+        // Versão 2: importação de cupom fiscal.
+        tx.objectStore('products').createIndex('byAlias', 'aliases', { multiEntry: true })
+        d.createObjectStore('receipts', { keyPath: 'key' })
+      }
     },
   })
   return dbPromise
@@ -45,6 +53,12 @@ export async function addMarket(name: string): Promise<Market> {
   const market: Market = { id: newId(), name: name.trim(), createdAt: Date.now() }
   await (await db()).put('markets', market)
   return market
+}
+
+export async function setMarketCnpj(id: string, cnpj: string) {
+  const d = await db()
+  const m = await d.get('markets', id)
+  if (m && m.cnpj !== cnpj) await d.put('markets', { ...m, cnpj })
 }
 
 export async function renameMarket(id: string, name: string) {
@@ -110,8 +124,14 @@ export async function deleteProduct(barcode: string) {
 
 // ---------- Preços ----------
 
-export async function addPrice(barcode: string, marketId: string, priceCents: number): Promise<PriceEntry> {
-  const entry: PriceEntry = { id: newId(), barcode, marketId, priceCents, createdAt: Date.now() }
+export async function addPrice(
+  barcode: string,
+  marketId: string,
+  priceCents: number,
+  opts: { createdAt?: number; source?: PriceEntry['source'] } = {},
+): Promise<PriceEntry> {
+  const entry: PriceEntry = { id: newId(), barcode, marketId, priceCents, createdAt: opts.createdAt ?? Date.now() }
+  if (opts.source) entry.source = opts.source
   const d = await db()
   await d.put('prices', entry)
   await touchProduct(barcode)
@@ -131,6 +151,69 @@ export async function deletePrice(id: string) {
   await (await db()).delete('prices', id)
 }
 
+// ---------- Cupom fiscal ----------
+
+export async function findProductByAlias(alias: string): Promise<Product | undefined> {
+  return (await db()).getFromIndex('products', 'byAlias', alias)
+}
+
+export async function getImportedReceipt(key: string): Promise<ImportedReceipt | undefined> {
+  return (await db()).get('receipts', key)
+}
+
+export interface ReceiptLine {
+  barcode: string
+  name: string
+  /** Código do cupom a lembrar para este produto ("<cnpj>:<código>"). */
+  alias?: string
+  unitPriceCents: number
+}
+
+/**
+ * Salva de uma vez os itens de um cupom: cria os produtos que faltam, guarda o
+ * nome se o produto ainda não tem, lembra o código do cupom e registra o preço.
+ */
+export async function saveReceipt(
+  marketId: string,
+  lines: ReceiptLine[],
+  info: { key?: string; issuedAt?: number; totalCents: number },
+) {
+  const d = await db()
+  const now = Date.now()
+  const createdAt = info.issuedAt && info.issuedAt <= now ? info.issuedAt : now
+  const tx = d.transaction(['products', 'prices', 'receipts'], 'readwrite')
+  const products = tx.objectStore('products')
+  const prices = tx.objectStore('prices')
+  for (const line of lines) {
+    const existing = await products.get(line.barcode)
+    const product: Product = existing
+      ? { ...existing, lastSeenAt: Math.max(existing.lastSeenAt, createdAt) }
+      : { barcode: line.barcode, createdAt: now, lastSeenAt: createdAt }
+    if (!product.name && line.name) product.name = line.name
+    if (line.alias && !product.aliases?.includes(line.alias)) product.aliases = [...(product.aliases ?? []), line.alias]
+    await products.put(product)
+    await prices.put({
+      id: newId(),
+      barcode: line.barcode,
+      marketId,
+      priceCents: line.unitPriceCents,
+      createdAt,
+      source: 'cupom',
+    })
+  }
+  if (info.key) {
+    await tx.objectStore('receipts').put({
+      key: info.key,
+      marketId,
+      issuedAt: info.issuedAt,
+      totalCents: info.totalCents,
+      itemCount: lines.length,
+      importedAt: now,
+    })
+  }
+  await tx.done
+}
+
 // ---------- Backup ----------
 
 export async function exportBackup(): Promise<Backup> {
@@ -142,6 +225,7 @@ export async function exportBackup(): Promise<Backup> {
     markets: await d.getAll('markets'),
     products: await d.getAll('products'),
     prices: await d.getAll('prices'),
+    receipts: await d.getAll('receipts'),
   }
 }
 
@@ -151,8 +235,10 @@ export async function importBackup(data: unknown): Promise<{ markets: number; pr
   if (!b || b.app !== 'meu-preco' || !Array.isArray(b.markets) || !Array.isArray(b.products) || !Array.isArray(b.prices)) {
     throw new Error('Arquivo de backup inválido.')
   }
-  const tx = (await db()).transaction(['markets', 'products', 'prices'], 'readwrite')
+  const receipts = Array.isArray(b.receipts) ? b.receipts : []
+  const tx = (await db()).transaction(['markets', 'products', 'prices', 'receipts'], 'readwrite')
   await Promise.all([
+    ...receipts.map((r) => tx.objectStore('receipts').put(r)),
     ...b.markets.map((m) => tx.objectStore('markets').put(m)),
     ...b.products.map((p) => tx.objectStore('products').put(p)),
     ...b.prices.map((p) => tx.objectStore('prices').put(p)),
