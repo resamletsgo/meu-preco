@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { PGlite } from '@electric-sql/pglite'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { handleLogin, handleLogout, handleSync, hashPassword, HttpError, type Query } from '../../api/sync'
+import { googleClientId, handleLogin, handleLogout, handleSync, hashPassword, HttpError, type Query } from '../../api/sync'
 import * as db from './db'
 import * as sync from './sync'
 
@@ -118,6 +118,12 @@ describe('/api/sync', () => {
     expect((await handleSync(q, { session: r.session })).changes[0]).toMatchObject({ data: { name: 'Antigo' } })
     // Só uma vez.
     expect((await login('ok:b:b@b.com', 'senha-antiga')).claimed).toBe(0)
+  })
+
+  it('só publica um ID do cliente Google de verdade, nunca a chave secreta', () => {
+    expect(googleClientId({ GOOGLE_CLIENT_ID: ' 123-abc.apps.googleusercontent.com ' })).toBe('123-abc.apps.googleusercontent.com')
+    expect(googleClientId({ GOOGLE_CLIENT_ID: 'GOCSPX-segredo' })).toBeNull()
+    expect(googleClientId({})).toBeNull()
   })
 
   it('recusa alterações inválidas', async () => {

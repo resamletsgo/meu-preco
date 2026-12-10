@@ -25,7 +25,7 @@ function GoogleLogin({ onChanged }: { onChanged(): Promise<unknown> }) {
         const clientId = await getGoogleClientId()
         if (!alive) return
         if (!clientId) {
-          setErr('O login com Google ainda não foi configurado na Vercel (GOOGLE_CLIENT_ID).')
+          setErr('O login com Google ainda não foi configurado na Vercel: GOOGLE_CLIENT_ID precisa ser o ID do cliente, que termina em .apps.googleusercontent.com.')
           return
         }
         if (!ref.current) return

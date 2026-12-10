@@ -270,10 +270,19 @@ export function databaseUrl(env: Env = (globalThis as { process?: { env: Env } }
   return env.DATABASE_URL || env.POSTGRES_URL || env.NEON_DATABASE_URL
 }
 
+/**
+ * Só aceita algo com cara de ID do cliente OAuth. Evita publicar por engano
+ * outra coisa colada na variável (como a chave secreta "GOCSPX-...").
+ */
+export function googleClientId(env: Env): string | null {
+  const id = (env.GOOGLE_CLIENT_ID ?? '').trim()
+  return /^[\w-]+\.apps\.googleusercontent\.com$/.test(id) ? id : null
+}
+
 /** GET /api/sync: o que o app precisa saber para mostrar o botão do Google. */
 export async function GET(): Promise<Response> {
   const env = (globalThis as { process?: { env: Env } }).process?.env ?? {}
-  return json(200, { googleClientId: env.GOOGLE_CLIENT_ID || null, database: !!databaseUrl(env) })
+  return json(200, { googleClientId: googleClientId(env), database: !!databaseUrl(env) })
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -296,9 +305,12 @@ export async function POST(request: Request): Promise<Response> {
   const action = (body as { action?: unknown })?.action
   try {
     if (action === 'login') {
-      const clientId = env.GOOGLE_CLIENT_ID
+      const clientId = googleClientId(env)
       if (!clientId) {
-        return json(503, { error: 'Falta configurar GOOGLE_CLIENT_ID na Vercel.', code: 'no-google' })
+        return json(503, {
+          error: 'GOOGLE_CLIENT_ID na Vercel precisa ser o ID do cliente (termina em .apps.googleusercontent.com).',
+          code: 'no-google',
+        })
       }
       const allowedEmails = (env.ALLOWED_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase())
       return json(200, await handleLogin(q, body, { verify: googleVerifier(clientId), allowedEmails }))
