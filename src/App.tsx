@@ -9,6 +9,7 @@ import { MarketsView } from './components/MarketsView'
 import { ReceiptView } from './components/ReceiptView'
 import { DialogHost } from './components/Dialog'
 import { ARTIFACT, storage } from './lib/env'
+import { onRemoteData, startSync } from './lib/sync'
 
 type Tab = 'scan' | 'receipt' | 'history' | 'markets'
 const CURRENT_MARKET_KEY = 'meu-preco:mercado-atual'
@@ -47,6 +48,18 @@ export default function App() {
 
   useEffect(() => {
     refreshMarkets()
+  }, [refreshMarkets])
+
+  // Banco na nuvem: quando chegam dados de outro aparelho, recarrega as listas.
+  const [dataVersion, setDataVersion] = useState(0)
+  useEffect(() => {
+    if (ARTIFACT || storage.volatile) return
+    const off = onRemoteData(() => {
+      refreshMarkets()
+      setDataVersion((v) => v + 1)
+    })
+    startSync()
+    return off
   }, [refreshMarkets])
 
   const setCurrentMarketId = useCallback((id: string | undefined) => {
@@ -147,9 +160,10 @@ export default function App() {
             onOpenProduct={openProduct}
           />
         ) : tab === 'history' ? (
-          <HistoryView markets={markets} onOpen={openProduct} />
+          <HistoryView key={dataVersion} markets={markets} onOpen={openProduct} />
         ) : (
           <MarketsView
+            key={dataVersion}
             markets={markets}
             currentMarketId={currentMarketId}
             onSelect={setCurrentMarketId}
