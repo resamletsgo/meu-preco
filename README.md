@@ -13,9 +13,19 @@ App para usar no celular dentro do mercado: aponte a câmera para o código de b
 - **Comparação**: enquanto você digita o preço, mostra quanto está mais caro ou mais barato que o melhor preço de outro mercado, e se subiu ou baixou desde a última vez neste mercado. Na tela do produto aparecem o último preço, o menor preço e uma tabela por mercado (último e menor).
 - **Histórico** de todos os produtos consultados, com busca por nome ou código.
 - **Nome do produto** preenchido automaticamente pelo [Open Food Facts](https://br.openfoodfacts.org/) quando o produto está lá (precisa de internet; se não achar, é só digitar).
+- **Cupom fiscal** (aba Cupom): lê o QR code da NFC-e e traz de uma vez todos os itens, o mercado (com CNPJ) e os preços. Antes de salvar, mostra uma tela de revisão para corrigir nome, quantidade, preço e a qual produto cada item corresponde, com a comparação de cada item com os preços já salvos e uma comparação geral (total da compra, quanto teria gasto comprando cada item no mercado mais barato e quanto os mesmos itens custariam em cada outro mercado). Se o QR não for lido, dá para ler o texto da foto (OCR, mais lento e menos preciso).
 - **Backup**: exporta e importa os dados em um arquivo JSON (aba Mercados).
 
-Os dados ficam **só no seu aparelho**, no IndexedDB do navegador. Nada é enviado para servidor nenhum, exceto o código do produto na consulta de nome ao Open Food Facts.
+Os dados ficam **só no seu aparelho**, no IndexedDB do navegador. Nada é enviado para servidor nenhum, exceto o código do produto na consulta de nome ao Open Food Facts e o endereço do QR code do cupom (veja abaixo).
+
+### Como funciona a leitura do cupom
+
+O QR code da NFC-e é um link para a página da SEFAZ do estado com a nota completa. O navegador não pode abrir essa página direto (a SEFAZ não libera CORS), então o app chama a função `api/nfce.ts`, que roda na Vercel (região São Paulo), baixa a página e devolve o HTML. Os itens são lidos no próprio aparelho (`src/lib/receipt.ts`). A função só aceita endereços `*.gov.br` e não guarda nada.
+
+- Funciona no app publicado na **Vercel**. No GitHub Pages e na versão de teste em arquivo único não há função, então só a leitura do texto da foto (OCR) funciona.
+- O leitor entende o layout de página usado pela maioria dos estados (PR, RS, SP, BA e outros) e tem uma leitura genérica para os demais. Se a página do seu estado não for reconhecida, o app avisa.
+- Produtos do cupom com EAN ficam ligados ao mesmo produto que você escaneia. Itens com código interno do mercado (ex.: hortifrúti) viram produtos "sem código de barras", e o app lembra esse código para ligar automaticamente no próximo cupom do mesmo mercado.
+- O OCR usa o [Tesseract.js](https://tesseract.projectnaptha.com/), que roda no aparelho; na primeira vez baixa cerca de 15 MB.
 
 ## Como rodar no computador
 
@@ -82,6 +92,8 @@ src/
   components/
     MarketBar.tsx         seletor "Estou no:" do topo
     ScanView.tsx          câmera, foto e código digitado
+    ReceiptView.tsx       leitura do cupom fiscal (QR code, foto, link)
+    ReceiptReview.tsx     revisão dos itens do cupom e comparação geral
     ProductView.tsx       registrar preço, comparação e histórico do produto
     HistoryView.tsx       lista de produtos consultados
     MarketsView.tsx       mercados e backup
@@ -90,6 +102,11 @@ src/
     compare.ts            cálculo de último preço, menor preço e resumo por mercado
     money.ts              leitura e formatação de valores em reais
     scanner.ts            leitura de códigos (BarcodeDetector + ZXing)
+    receipt.ts            leitura da página/XML da SEFAZ e do texto do cupom (OCR)
+    receiptMatch.ts       liga itens do cupom aos produtos e calcula a comparação
+    receiptSources.ts     busca na SEFAZ (via api/nfce) e OCR (Tesseract.js)
+api/
+  nfce.ts                 função da Vercel que baixa a página da NFC-e
     onlineServices.ts     nome do produto (Open Food Facts) e ponto de extensão para preços online
 ```
 

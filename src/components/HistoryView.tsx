@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { listAllPrices, listProducts } from '../lib/db'
 import { compareEntries } from '../lib/compare'
+import { displayCode } from '../lib/receiptMatch'
 import { formatCents, formatDate } from '../lib/money'
 import type { Market, PriceEntry, Product } from '../lib/types'
 
@@ -64,7 +65,7 @@ export function HistoryView({ markets, onOpen }: Props) {
               <span>
                 <strong className="name">{p.name || 'Sem nome'}</strong>
                 <div className="muted small">
-                  {p.barcode} · visto em {formatDate(p.lastSeenAt)}
+                  {displayCode(p.barcode)} · visto em {formatDate(p.lastSeenAt)}
                 </div>
               </span>
               {c.last ? (

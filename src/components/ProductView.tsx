@@ -2,6 +2,7 @@ import { askConfirm, askText } from './Dialog'
 import { useEffect, useMemo, useState } from 'react'
 import { addPrice, deletePrice, deleteProduct, getProduct, listPrices, updateProduct } from '../lib/db'
 import { bestElsewhere, compareEntries } from '../lib/compare'
+import { displayCode } from '../lib/receiptMatch'
 import { formatCents, formatDate, formatDateTime, parsePriceToCents } from '../lib/money'
 import {
   lookupProductInfo,
@@ -99,7 +100,7 @@ export function ProductView({ barcode, markets, currentMarketId, onCreateMarket,
             if (name.trim() !== (product?.name ?? '')) updateProduct(barcode, { name: name.trim() || undefined })
           }}
         />
-        <p className="muted code">Código: {barcode}</p>
+        <p className="muted code">Código: {displayCode(barcode)}</p>
       </div>
 
       <form className="card price-form" onSubmit={save}>

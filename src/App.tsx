@@ -6,10 +6,11 @@ import { ScanView } from './components/ScanView'
 import { ProductView } from './components/ProductView'
 import { HistoryView } from './components/HistoryView'
 import { MarketsView } from './components/MarketsView'
+import { ReceiptView } from './components/ReceiptView'
 import { DialogHost } from './components/Dialog'
 import { ARTIFACT, storage } from './lib/env'
 
-type Tab = 'scan' | 'history' | 'markets'
+type Tab = 'scan' | 'receipt' | 'history' | 'markets'
 const CURRENT_MARKET_KEY = 'meu-preco:mercado-atual'
 
 // localStorage pode não existir (ex.: página dentro do Claude).
@@ -23,7 +24,8 @@ function readSaved(): string | undefined {
 
 function writeSaved(id: string | undefined) {
   try {
-    writeSaved(id)
+    if (id) localStorage.setItem(CURRENT_MARKET_KEY, id)
+    else localStorage.removeItem(CURRENT_MARKET_KEY)
   } catch {
     // sem persistência; segue só na memória
   }
@@ -135,7 +137,15 @@ export default function App() {
             onClose={closeProduct}
           />
         ) : tab === 'scan' ? (
-          <ScanView onCode={onScanned} />
+          <ScanView onCode={onScanned} onReceipt={() => setTab('receipt')} />
+        ) : tab === 'receipt' ? (
+          <ReceiptView
+            markets={markets}
+            currentMarketId={currentMarketId}
+            onCreateMarket={createMarket}
+            onMarketsChanged={refreshMarkets}
+            onOpenProduct={openProduct}
+          />
         ) : tab === 'history' ? (
           <HistoryView markets={markets} onOpen={openProduct} />
         ) : (
@@ -152,6 +162,7 @@ export default function App() {
         {(
           [
             ['scan', 'Escanear', '▦'],
+            ['receipt', 'Cupom', '🧾'],
             ['history', 'Histórico', '☰'],
             ['markets', 'Mercados', '⌂'],
           ] as const
