@@ -3,6 +3,7 @@ import { askConfirm, askText } from './Dialog'
 import { useRef, useState } from 'react'
 import { addMarket, countPricesByMarket, deleteMarket, exportBackup, importBackup, renameMarket } from '../lib/db'
 import type { Market } from '../lib/types'
+import { CloudSync } from './CloudSync'
 
 interface Props {
   markets: Market[]
@@ -118,11 +119,13 @@ export function MarketsView({ markets, currentMarketId, onSelect, onChanged }: P
         </ul>
       )}
 
+      {!ARTIFACT && <CloudSync onChanged={onChanged} />}
+
       <div className="card">
         <h2>Backup</h2>
         <p className="muted small">
-          Os dados ficam só neste aparelho, no navegador. Exporte de vez em quando para não perder nada ao trocar de
-          celular ou limpar o navegador.
+          Exporte um arquivo de vez em quando como cópia extra
+          {ARTIFACT ? ' (nesta versão de teste os dados ficam só aqui)' : ''}.
         </p>
         <div className="row">
           {!ARTIFACT && (

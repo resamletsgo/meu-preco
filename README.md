@@ -14,9 +14,18 @@ App para usar no celular dentro do mercado: aponte a câmera para o código de b
 - **Histórico** de todos os produtos consultados, com busca por nome ou código.
 - **Nome do produto** preenchido automaticamente pelo [Open Food Facts](https://br.openfoodfacts.org/) quando o produto está lá (precisa de internet; se não achar, é só digitar).
 - **Cupom fiscal** (aba Cupom): lê o QR code da NFC-e e traz de uma vez todos os itens, o mercado (com CNPJ) e os preços. Antes de salvar, mostra uma tela de revisão para corrigir nome, quantidade, preço e a qual produto cada item corresponde, com a comparação de cada item com os preços já salvos e uma comparação geral (total da compra, quanto teria gasto comprando cada item no mercado mais barato e quanto os mesmos itens custariam em cada outro mercado). Se o QR não for lido, dá para ler o texto da foto (OCR, mais lento e menos preciso).
+- **Nuvem** (aba Mercados): guarda mercados, produtos, preços e cupons num banco Postgres gratuito (Neon) para não perder nada e usar em mais de um aparelho. Protegido por uma senha.
 - **Backup**: exporta e importa os dados em um arquivo JSON (aba Mercados).
 
-Os dados ficam **só no seu aparelho**, no IndexedDB do navegador. Nada é enviado para servidor nenhum, exceto o código do produto na consulta de nome ao Open Food Facts e o endereço do QR code do cupom (veja abaixo).
+Os dados ficam primeiro no aparelho, no IndexedDB do navegador, e o app funciona sem internet. Se a nuvem estiver ligada, cada alteração entra numa fila e sobe para o banco quando houver internet. Fora isso, só saem do aparelho o código do produto na consulta de nome ao Open Food Facts e o endereço do QR code do cupom (veja abaixo).
+
+### Banco na nuvem (Neon pela Vercel)
+
+1. No painel da Vercel, abra o projeto **meu-preco** → aba **Storage** → **Create Database** → **Neon** (plano **Free**) → região São Paulo (`sa-east-1`) se aparecer → **Create** e depois **Connect** ao projeto. A Vercel cria a variável `DATABASE_URL` sozinha; não precisa de outra conta.
+2. Em **Deployments**, clique nos três pontinhos do último deploy → **Redeploy** (para a função enxergar a variável).
+3. No app, aba **Mercados** → **Nuvem**, escolha uma senha (mínimo 6 caracteres) e toque em **Conectar**. Tudo o que já está no celular sobe. A primeira senha usada vira a senha do banco; nos outros aparelhos, use a mesma.
+
+Como funciona: a função `api/sync.ts` recebe as alterações da fila e devolve o que mudou desde a última vez. Cada registro é guardado inteiro (JSON) na tabela `meu_preco_records`, que é criada sozinha; em caso de conflito vale a alteração mais recente. A senha fica guardada só como hash (PBKDF2).
 
 ### Como funciona a leitura do cupom
 
@@ -97,8 +106,10 @@ src/
     ProductView.tsx       registrar preço, comparação e histórico do produto
     HistoryView.tsx       lista de produtos consultados
     MarketsView.tsx       mercados e backup
+    CloudSync.tsx         cartão "Nuvem" (conectar, status, sincronizar)
   lib/
     db.ts                 banco local (IndexedDB) com mercados, produtos e preços
+    sync.ts               sincronização com a nuvem (fila de alterações)
     compare.ts            cálculo de último preço, menor preço e resumo por mercado
     money.ts              leitura e formatação de valores em reais
     scanner.ts            leitura de códigos (BarcodeDetector + ZXing)
@@ -107,6 +118,7 @@ src/
     receiptSources.ts     busca na SEFAZ (via api/nfce) e OCR (Tesseract.js)
 api/
   nfce.ts                 função da Vercel que baixa a página da NFC-e
+  sync.ts                 função da Vercel que guarda os dados no banco Neon
     onlineServices.ts     nome do produto (Open Food Facts) e ponto de extensão para preços online
 ```
 

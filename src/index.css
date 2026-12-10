@@ -631,3 +631,8 @@ button.danger {
 button.save-all {
   padding: 16px;
 }
+
+.sync-error {
+  color: var(--danger);
+  margin: 8px 0 0;
+}
