@@ -9,7 +9,8 @@ import { MarketsView } from './components/MarketsView'
 import { ReceiptView } from './components/ReceiptView'
 import { DialogHost } from './components/Dialog'
 import { ARTIFACT, storage } from './lib/env'
-import { onRemoteData, startSync } from './lib/sync'
+import { getSyncStatus, onRemoteData, onSyncStatus, startSync } from './lib/sync'
+import { LoginScreen } from './components/LoginScreen'
 
 type Tab = 'scan' | 'receipt' | 'history' | 'markets'
 const CURRENT_MARKET_KEY = 'meu-preco:mercado-atual'
@@ -49,6 +50,12 @@ export default function App() {
   useEffect(() => {
     refreshMarkets()
   }, [refreshMarkets])
+
+  // Tela de login com Google ao abrir o app (só no app publicado).
+  const cloud = !ARTIFACT && !storage.volatile
+  const [sync, setSync] = useState(getSyncStatus)
+  const [skipLogin, setSkipLogin] = useState(false)
+  useEffect(() => (cloud ? onSyncStatus(setSync) : undefined), [cloud])
 
   // Banco na nuvem: quando chegam dados de outro aparelho, recarrega as listas.
   const [dataVersion, setDataVersion] = useState(0)
@@ -120,6 +127,10 @@ export default function App() {
     },
     [openProduct],
   )
+
+  if (cloud && !skipLogin && (!sync.ready || !sync.connected)) {
+    return sync.ready ? <LoginScreen onChanged={refreshMarkets} onSkip={() => setSkipLogin(true)} /> : null
+  }
 
   return (
     <div className="app">
