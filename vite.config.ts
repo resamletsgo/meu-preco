@@ -2,15 +2,17 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { viteSingleFile } from 'vite-plugin-singlefile'
 
 // No GitHub Pages o app fica em /meu-preco/. O workflow de deploy define BASE_PATH.
 const base = process.env.BASE_PATH || '/'
 
-export default defineConfig({
-  base,
+export default defineConfig(({ mode }) => ({
+  base: mode === 'artifact' ? './' : base,
+  build: mode === 'artifact' ? { outDir: 'dist-artifact' } : undefined,
   plugins: [
     react(),
-    VitePWA({
+    mode === 'artifact' ? viteSingleFile() : VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
@@ -39,4 +41,4 @@ export default defineConfig({
   test: {
     environment: 'node',
   },
-})
+}))

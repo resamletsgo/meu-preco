@@ -1,3 +1,4 @@
+import { askConfirm, askText } from './Dialog'
 import { useEffect, useMemo, useState } from 'react'
 import { addPrice, deletePrice, deleteProduct, getProduct, listPrices, updateProduct } from '../lib/db'
 import { bestElsewhere, compareEntries } from '../lib/compare'
@@ -71,7 +72,7 @@ export function ProductView({ barcode, markets, currentMarketId, onCreateMarket,
     if (!typedCents) return
     let mid = marketId
     if (!mid) {
-      const n = prompt('Em qual mercado você está? (nome)')?.trim()
+      const n = await askText('Em qual mercado você está?', '', 'ex.: Atacadão Centro')
       if (!n) return
       mid = (await onCreateMarket(n)).id
       setMarketId(mid)
@@ -227,7 +228,7 @@ export function ProductView({ barcode, markets, currentMarketId, onCreateMarket,
                     className="icon"
                     aria-label="Apagar registro"
                     onClick={async () => {
-                      if (confirm('Apagar este registro de preço?')) {
+                      if (await askConfirm('Apagar este registro de preço?')) {
                         await deletePrice(p.id)
                         reload()
                       }
@@ -245,7 +246,7 @@ export function ProductView({ barcode, markets, currentMarketId, onCreateMarket,
       <button
         className="link danger"
         onClick={async () => {
-          if (confirm('Apagar este produto e todos os preços dele?')) {
+          if (await askConfirm('Apagar este produto e todos os preços dele?')) {
             await deleteProduct(barcode)
             onClose()
           }

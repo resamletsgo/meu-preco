@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ARTIFACT } from '../lib/env'
 import { normalizeCode, scanImageFile, startCameraScan, type CameraScan } from '../lib/scanner'
 
 interface Props {
@@ -20,7 +21,7 @@ export function ScanView({ onCode }: Props) {
   const [canTorch, setCanTorch] = useState(false)
   const [manual, setManual] = useState('')
   const [photoMsg, setPhotoMsg] = useState('')
-  const [cameraOn, setCameraOn] = useState(true)
+  const [cameraOn, setCameraOn] = useState(!ARTIFACT)
 
   const mountedAtRef = useRef(0)
 
@@ -89,6 +90,8 @@ export function ScanView({ onCode }: Props) {
 
   return (
     <section className="scan">
+      {!ARTIFACT && (
+        <>
       <div className="viewfinder">
         <video ref={videoRef} playsInline muted />
         {!cameraOn ? (
@@ -119,9 +122,14 @@ export function ScanView({ onCode }: Props) {
         )}
       </div>
 
-      <p className="hint">Aponte para o código de barras ou QR do produto.</p>
+        </>
+      )}
 
-      <label className="button-like">
+      <p className="hint">
+        {ARTIFACT ? 'Tire uma foto do código de barras ou QR do produto.' : 'Aponte para o código de barras ou QR do produto.'}
+      </p>
+
+      <label className={ARTIFACT ? 'button-like primary' : 'button-like'}>
         📷 Ler de uma foto
         <input
           type="file"

@@ -467,3 +467,50 @@ button.icon {
   text-align: right;
   white-space: nowrap;
 }
+
+button.danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+}
+
+.dialog {
+  width: 100%;
+  max-width: 480px;
+  background: var(--card);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialog-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--same-bg);
+  font-size: 0.9rem;
+}
+
+.button-like.primary {
+  background: var(--primary);
+  color: var(--primary-text);
+  border: 0;
+  padding: 18px 16px;
+}

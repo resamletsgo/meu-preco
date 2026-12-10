@@ -1,3 +1,4 @@
+import { askText } from './Dialog'
 import type { Market } from '../lib/types'
 
 interface Props {
@@ -18,7 +19,7 @@ export function MarketBar({ markets, currentMarketId, onChange, onCreate }: Prop
         onChange={async (e) => {
           const v = e.target.value
           if (v === NEW) {
-            const name = prompt('Nome do mercado (ex.: Atacadão Centro)')?.trim()
+            const name = await askText('Nome do mercado', '', 'ex.: Atacadão Centro')
             if (name) await onCreate(name)
             return
           }

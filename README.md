@@ -61,6 +61,10 @@ O app fica em `https://<seu-usuario>.github.io/meu-preco/`.
 2. Importe o repositório `meu-preco`. A Vercel detecta o Vite sozinha (build `npm run build`, pasta `dist`).
 3. Clique em **Deploy**. Não precisa definir `BASE_PATH`.
 
+### Versão de teste em arquivo único
+
+`npm run build:artifact` gera `dist-artifact/index.html`, um único arquivo com o app inteiro, que pode ser aberto como página dentro do Claude ou em qualquer lugar que sirva um HTML. Nesse modo a câmera ao vivo fica desligada (a leitura é por foto), o backup é copiado em vez de baixado e, se o navegador não deixar usar o banco local, os dados ficam só na memória até fechar a página.
+
 ### Instalar no celular
 
 Abra o endereço publicado no celular e:

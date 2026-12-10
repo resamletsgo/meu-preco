@@ -6,15 +6,34 @@ import { ScanView } from './components/ScanView'
 import { ProductView } from './components/ProductView'
 import { HistoryView } from './components/HistoryView'
 import { MarketsView } from './components/MarketsView'
+import { DialogHost } from './components/Dialog'
+import { ARTIFACT, storage } from './lib/env'
 
 type Tab = 'scan' | 'history' | 'markets'
 const CURRENT_MARKET_KEY = 'meu-preco:mercado-atual'
+
+// localStorage pode não existir (ex.: página dentro do Claude).
+function readSaved(): string | undefined {
+  try {
+    return localStorage.getItem(CURRENT_MARKET_KEY) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+function writeSaved(id: string | undefined) {
+  try {
+    writeSaved(id)
+  } catch {
+    // sem persistência; segue só na memória
+  }
+}
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('scan')
   const [markets, setMarkets] = useState<Market[]>([])
   const [currentMarketId, setCurrentMarketIdState] = useState<string | undefined>(
-    () => localStorage.getItem(CURRENT_MARKET_KEY) ?? undefined,
+    readSaved,
   )
   const [openBarcode, setOpenBarcode] = useState<string | null>(null)
 
@@ -30,8 +49,7 @@ export default function App() {
 
   const setCurrentMarketId = useCallback((id: string | undefined) => {
     setCurrentMarketIdState(id)
-    if (id) localStorage.setItem(CURRENT_MARKET_KEY, id)
-    else localStorage.removeItem(CURRENT_MARKET_KEY)
+    writeSaved(id)
   }, [])
 
   // Se o mercado atual foi apagado, limpa a seleção.
@@ -55,11 +73,21 @@ export default function App() {
   // botão "voltar" do celular fechar a tela do produto.
   const openProduct = useCallback((barcode: string) => {
     setOpenBarcode(barcode)
-    history.pushState({ produto: barcode }, '')
+    try {
+      history.pushState({ produto: barcode }, '')
+    } catch {
+      // alguns ambientes (ex.: página dentro do Claude) não deixam mexer no histórico
+    }
   }, [])
 
   const closeProduct = useCallback(() => {
-    if (history.state?.produto) history.back()
+    let viaHistory = false
+    try {
+      viaHistory = !!history.state?.produto
+    } catch {
+      // idem
+    }
+    if (viaHistory) history.back()
     else setOpenBarcode(null)
   }, [])
 
@@ -91,6 +119,12 @@ export default function App() {
       </header>
 
       <main className="content">
+        {(ARTIFACT || storage.volatile) && !openBarcode && tab === 'scan' && (
+          <p className="notice">
+            Versão de teste: {ARTIFACT ? 'a câmera ao vivo não funciona aqui, use "Ler de uma foto". ' : ''}
+            {storage.volatile ? 'Os dados somem ao fechar a página.' : ''}
+          </p>
+        )}
         {openBarcode ? (
           <ProductView
             key={openBarcode}
@@ -135,6 +169,7 @@ export default function App() {
           </button>
         ))}
       </nav>
+      <DialogHost />
     </div>
   )
 }

@@ -1,3 +1,5 @@
+import { ARTIFACT } from '../lib/env'
+import { askConfirm, askText } from './Dialog'
 import { useRef, useState } from 'react'
 import { addMarket, countPricesByMarket, deleteMarket, exportBackup, importBackup, renameMarket } from '../lib/db'
 import type { Market } from '../lib/types'
@@ -23,6 +25,16 @@ export function MarketsView({ markets, currentMarketId, onSelect, onChanged }: P
     a.download = `meu-preco-backup-${new Date().toISOString().slice(0, 10)}.json`
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  // Onde downloads são bloqueados (versão de teste no Claude), copia o backup.
+  const doCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(await exportBackup()))
+      setMsg('Backup copiado. Cole em um arquivo .json para guardar.')
+    } catch {
+      setMsg('Não foi possível copiar.')
+    }
   }
 
   const doImport = async (file: File | undefined) => {
@@ -73,7 +85,7 @@ export function MarketsView({ markets, currentMarketId, onSelect, onChanged }: P
                   className="icon"
                   aria-label="Renomear"
                   onClick={async () => {
-                    const n = prompt('Novo nome', m.name)?.trim()
+                    const n = await askText('Novo nome do mercado', m.name)
                     if (n) {
                       await renameMarket(m.id, n)
                       await onChanged()
@@ -87,7 +99,7 @@ export function MarketsView({ markets, currentMarketId, onSelect, onChanged }: P
                   aria-label="Apagar"
                   onClick={async () => {
                     const n = await countPricesByMarket(m.id)
-                    const ok = confirm(
+                    const ok = await askConfirm(
                       n
                         ? `Apagar "${m.name}" e os ${n} preços registrados nele?`
                         : `Apagar "${m.name}"?`,
@@ -113,8 +125,13 @@ export function MarketsView({ markets, currentMarketId, onSelect, onChanged }: P
           celular ou limpar o navegador.
         </p>
         <div className="row">
-          <button className="secondary" onClick={doExport}>
-            Exportar
+          {!ARTIFACT && (
+            <button className="secondary" onClick={doExport}>
+              Exportar
+            </button>
+          )}
+          <button className="secondary" onClick={doCopy}>
+            Copiar
           </button>
           <button className="secondary" onClick={() => fileRef.current?.click()}>
             Importar
