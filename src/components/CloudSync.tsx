@@ -12,11 +12,18 @@ function when(ts?: number) {
     : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-function GoogleLogin({ onChanged }: { onChanged(): Promise<unknown> }) {
+export function GoogleLogin({ onChanged, onError }: { onChanged(): Promise<unknown>; onError?(): void }) {
   const ref = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [ok, setOk] = useState('')
+  const onErrorRef = useRef(onError)
+  useEffect(() => {
+    onErrorRef.current = onError
+  })
+  useEffect(() => {
+    if (err) onErrorRef.current?.()
+  }, [err])
 
   useEffect(() => {
     let alive = true

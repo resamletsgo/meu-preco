@@ -36,6 +36,8 @@ interface SyncConfig {
 }
 
 export interface SyncStatus {
+  /** Já leu a configuração salva (antes disso não dá para saber se está logado). */
+  ready: boolean
   connected: boolean
   running: boolean
   email?: string
@@ -46,7 +48,7 @@ export interface SyncStatus {
   needsLogin?: boolean
 }
 
-let status: SyncStatus = { connected: false, running: false, pending: 0 }
+let status: SyncStatus = { ready: false, connected: false, running: false, pending: 0 }
 const listeners = new Set<(s: SyncStatus) => void>()
 const dataListeners = new Set<() => void>()
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -225,6 +227,7 @@ export async function startSync() {
   setChangeListener(schedule)
   const cfg = await getMeta<SyncConfig>(CONFIG_KEY)
   emit({
+    ready: true,
     connected: !!cfg?.session,
     needsLogin: !!cfg && !cfg.session,
     email: cfg?.email,
@@ -243,7 +246,7 @@ export async function startSync() {
 /** Só para testes. */
 export function _resetSyncForTests() {
   started = false
-  status = { connected: false, running: false, pending: 0 }
+  status = { ready: false, connected: false, running: false, pending: 0 }
   listeners.clear()
   dataListeners.clear()
   setChangeListener(undefined)
