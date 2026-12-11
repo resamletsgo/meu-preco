@@ -65,6 +65,8 @@ export interface ShoppingList {
   updatedAt: number
   /** Quando começou o Modo Compra (ausente = lista parada). */
   shoppingSince?: number
+  /** Mercado da compra em andamento (escolhido ao ir às compras). */
+  marketId?: string
 }
 
 /** Situação do item durante a compra. */

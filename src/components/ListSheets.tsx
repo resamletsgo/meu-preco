@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { formatCents, parsePriceToCents } from '../lib/money'
-import { formatQty, parsePastedList, searchProducts, type ParsedItem } from '../lib/listText'
-import type { ListItem, Market, PriceEntry, Product, ShoppingList } from '../lib/types'
+import { formatQty, parsePastedList, priceMultiplier, searchProducts, type ParsedItem } from '../lib/listText'
+import type { ListItem, PriceEntry, Product, ShoppingList } from '../lib/types'
 import type { ItemPatch, LeftoverAction } from '../lib/db'
 import { ScanView } from './ScanView'
 
@@ -14,19 +14,6 @@ export function Sheet({ title, onClose, children }: { title: string; onClose(): 
         {children}
       </div>
     </div>
-  )
-}
-
-function MarketSelect({ markets, value, onChange }: { markets: Market[]; value: string; onChange(v: string): void }) {
-  return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">Sem mercado</option>
-      {markets.map((m) => (
-        <option key={m.id} value={m.id}>
-          {m.name}
-        </option>
-      ))}
-    </select>
   )
 }
 
@@ -167,21 +154,19 @@ export function ItemEditor({ item, products, hasPrice, onSave, onDelete, onOpenP
 
 interface PayProps {
   item: ListItem
-  markets: Market[]
-  marketId: string
   /** Último preço conhecido (sugestão). */
   suggestion?: PriceEntry
-  onDone(cents: number | undefined, marketId: string): void
+  onDone(cents: number | undefined): void
   onClose(): void
 }
 
-export function PaySheet({ item, markets, marketId: initialMarket, suggestion, onDone, onClose }: PayProps) {
+export function PaySheet({ item, suggestion, onDone, onClose }: PayProps) {
   const [value, setValue] = useState(item.paidCents ? (item.paidCents / 100).toFixed(2).replace('.', ',') : '')
-  const [marketId, setMarketId] = useState(initialMarket)
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => inputRef.current?.focus(), [])
   const cents = value.trim() ? parsePriceToCents(value) : undefined
   const q = formatQty(item.qty, item.unit)
+  const mult = priceMultiplier(item.qty, item.unit)
 
   return (
     <Sheet title={`✓ ${item.name}${q ? ` (${q})` : ''}`} onClose={onClose}>
@@ -189,7 +174,7 @@ export function PaySheet({ item, markets, marketId: initialMarket, suggestion, o
         className="stack"
         onSubmit={(e) => {
           e.preventDefault()
-          if (cents !== null) onDone(cents, marketId)
+          if (cents !== null) onDone(cents)
         }}
       >
         <label className="field">
@@ -203,15 +188,13 @@ export function PaySheet({ item, markets, marketId: initialMarket, suggestion, o
           />
         </label>
         {cents === null && <p className="small worse-text">Preço inválido.</p>}
-        {cents ? (
-          <label className="field">
-            Mercado
-            <MarketSelect markets={markets} value={marketId} onChange={setMarketId} />
-            {!marketId && <span className="small muted">Sem mercado, o preço não entra no histórico de preços.</span>}
-          </label>
+        {cents && mult > 1 ? (
+          <p className="small muted">
+            Total da linha: <strong>{formatCents(Math.round(cents * mult))}</strong> ({q})
+          </p>
         ) : null}
         <div className="row">
-          <button type="button" className="secondary" onClick={() => onDone(undefined, marketId)}>
+          <button type="button" className="secondary" onClick={() => onDone(undefined)}>
             Sem preço
           </button>
           <button type="submit" disabled={cents === null || !cents}>
@@ -229,19 +212,17 @@ interface FinishProps {
   list: ShoppingList
   items: ListItem[]
   lists: ShoppingList[]
-  markets: Market[]
-  marketId: string
+  marketName?: string
   cartCents: number
-  onConfirm(marketId: string, leftover: LeftoverAction): void
+  onConfirm(leftover: LeftoverAction): void
   onClose(): void
 }
 
-export function FinishSheet({ list, items, lists, markets, marketId: initialMarket, cartCents, onConfirm, onClose }: FinishProps) {
+export function FinishSheet({ list, items, lists, marketName, cartCents, onConfirm, onClose }: FinishProps) {
   const got = items.filter((i) => i.status === 'got').length
   const missing = items.filter((i) => i.status === 'missing').length
   const unmarked = items.length - got - missing
   const others = lists.filter((l) => l.id !== list.id)
-  const [marketId, setMarketId] = useState(initialMarket)
   const [action, setAction] = useState<'keep' | 'move' | 'remove'>('keep')
   const [dest, setDest] = useState(others[0]?.id ?? '')
   const left = missing + unmarked
@@ -263,10 +244,7 @@ export function FinishSheet({ list, items, lists, markets, marketId: initialMark
           </>
         ) : null}
       </p>
-      <label className="field">
-        Mercado
-        <MarketSelect markets={markets} value={marketId} onChange={setMarketId} />
-      </label>
+      {marketName && <p className="small">🛒 {marketName}</p>}
       {left > 0 && (
         <fieldset className="field choices">
           <legend>O que faltou ({left})</legend>
@@ -305,7 +283,7 @@ export function FinishSheet({ list, items, lists, markets, marketId: initialMark
         <button
           type="button"
           onClick={() =>
-            onConfirm(marketId, action === 'move' && dest ? { kind: 'move', listId: dest } : action === 'remove' ? { kind: 'remove' } : { kind: 'keep' })
+            onConfirm(action === 'move' && dest ? { kind: 'move', listId: dest } : action === 'remove' ? { kind: 'remove' } : { kind: 'keep' })
           }
         >
           ✓ Confirmar

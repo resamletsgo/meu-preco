@@ -137,12 +137,14 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <h1>Meu Preço</h1>
-        <MarketBar
-          markets={markets}
-          currentMarketId={currentMarketId}
-          onChange={setCurrentMarketId}
-          onCreate={createMarket}
-        />
+        {(tab !== 'lists' || openBarcode) && (
+          <MarketBar
+            markets={markets}
+            currentMarketId={currentMarketId}
+            onChange={setCurrentMarketId}
+            onCreate={createMarket}
+          />
+        )}
       </header>
 
       <main className="content">
@@ -168,6 +170,7 @@ export default function App() {
             markets={markets}
             currentMarketId={currentMarketId}
             dataVersion={dataVersion}
+            onCreateMarket={createMarket}
             onOpenProduct={openProduct}
           />
         ) : tab === 'receipt' ? (

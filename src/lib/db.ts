@@ -347,9 +347,14 @@ export async function renameList(id: string, name: string) {
   await patchList(id, { name: name.trim() })
 }
 
-/** Liga ou desliga o Modo Compra da lista. */
-export async function setShopping(id: string, on: boolean) {
-  await patchList(id, { shoppingSince: on ? Date.now() : undefined })
+/** Liga o Modo Compra no mercado escolhido, ou desliga (marketId undefined). */
+export async function setShopping(id: string, marketId: string | undefined) {
+  await patchList(id, marketId ? { shoppingSince: Date.now(), marketId } : { shoppingSince: undefined, marketId: undefined })
+}
+
+/** Troca o mercado da compra em andamento. */
+export async function setListMarket(id: string, marketId: string) {
+  await patchList(id, { marketId })
 }
 
 /** Apaga a lista e os itens dela (o histórico de compras fica). */
@@ -484,10 +489,11 @@ export type LeftoverAction = { kind: 'keep' } | { kind: 'remove' } | { kind: 'mo
  * Finaliza a compra: guarda no histórico de compras, tira da lista o que foi
  * pego e decide o que fazer com o que faltou (fica, vai para outra lista ou sai).
  */
-export async function finishPurchase(listId: string, marketId: string | undefined, leftover: LeftoverAction) {
+export async function finishPurchase(listId: string, leftover: LeftoverAction) {
   const now = Date.now()
   const tx = (await db()).transaction(['lists', 'listItems', 'purchases', 'outbox'], 'readwrite')
   const list = await tx.objectStore('lists').get(listId)
+  const marketId = list?.marketId
   const items = (await tx.objectStore('listItems').index('byList').getAll(listId)).sort((a, b) => a.createdAt - b.createdAt)
   const purchase: Purchase = {
     id: newId(),
@@ -529,6 +535,7 @@ export async function finishPurchase(listId: string, marketId: string | undefine
   if (list) {
     const l = { ...list, updatedAt: now }
     delete l.shoppingSince
+    delete l.marketId
     await tx.objectStore('lists').put(l)
     await track(tx, 'lists', listId, now)
   }

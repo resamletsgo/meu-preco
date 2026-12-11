@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as db from '../lib/db'
 import { askChoice, askConfirm, askText } from './Dialog'
 import { formatCents, formatDateTime } from '../lib/money'
-import { formatQty, guessProduct, parseItemText, type ParsedItem } from '../lib/listText'
+import { formatQty, guessProduct, parseItemText, priceMultiplier, type ParsedItem } from '../lib/listText'
 import { ago, cartTotal, estimateTotal, groupPrices, itemPrice } from '../lib/listPrice'
 import { normalizeName } from '../lib/receiptMatch'
 import { lookupProductInfo } from '../lib/onlineServices'
@@ -14,6 +14,7 @@ interface Props {
   currentMarketId?: string
   /** Muda quando chegam dados de outro aparelho. */
   dataVersion: number
+  onCreateMarket(name: string): Promise<Market>
   onOpenProduct(barcode: string): void
 }
 
@@ -21,7 +22,7 @@ interface Props {
 let lastOpenList: string | null = null
 let lastShowPurchases = false
 
-export function ListsView({ markets, currentMarketId, dataVersion, onOpenProduct }: Props) {
+export function ListsView({ markets, currentMarketId, dataVersion, onCreateMarket, onOpenProduct }: Props) {
   const [lists, setLists] = useState<ShoppingList[] | null>(null)
   const [counts, setCounts] = useState<Map<string, number>>(new Map())
   const [openId, setOpenIdState] = useState<string | null>(lastOpenList)
@@ -67,6 +68,7 @@ export function ListsView({ markets, currentMarketId, dataVersion, onOpenProduct
         markets={markets}
         currentMarketId={currentMarketId}
         dataVersion={dataVersion}
+        onCreateMarket={onCreateMarket}
         onBack={() => {
           setOpenId(null)
           reload()
@@ -118,12 +120,23 @@ interface DetailProps {
   markets: Market[]
   currentMarketId?: string
   dataVersion: number
+  onCreateMarket(name: string): Promise<Market>
   onBack(): void
   onListsChanged(): Promise<unknown>
   onOpenProduct(barcode: string): void
 }
 
-function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack, onListsChanged, onOpenProduct }: DetailProps) {
+function ListDetail({
+  list,
+  lists,
+  markets,
+  currentMarketId,
+  dataVersion,
+  onCreateMarket,
+  onBack,
+  onListsChanged,
+  onOpenProduct,
+}: DetailProps) {
   const [items, setItems] = useState<ListItem[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [prices, setPrices] = useState<Map<string, PriceEntry[]>>(new Map())
@@ -139,7 +152,9 @@ function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack
     | null
   >(null)
   const shopping = !!list.shoppingSince
-  const marketName = (id: string) => markets.find((m) => m.id === id)?.name ?? 'mercado removido'
+  // O mercado só entra na compra: na lista, o preço é o último pago em qualquer lugar.
+  const shopMarket = shopping ? list.marketId : undefined
+  const shopMarketName = shopMarket ? markets.find((m) => m.id === shopMarket)?.name ?? 'mercado removido' : undefined
 
   const reload = useCallback(async () => {
     const [i, p, pr] = await Promise.all([db.listItems(list.id), db.listProducts(), db.listAllPrices()])
@@ -202,6 +217,34 @@ function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack
     await addParsed([{ name, qty: 1 }], { barcode: code })
   }
 
+  /** Pergunta em qual mercado a pessoa está (ao ir às compras). */
+  const pickMarket = async (): Promise<string | undefined> => {
+    // O último mercado usado aparece primeiro.
+    const lastId = list.marketId ?? currentMarketId
+    const ordered = [...markets.filter((m) => m.id === lastId), ...markets.filter((m) => m.id !== lastId)]
+    const choice = ordered.length
+      ? await askChoice('Em qual mercado você está?', [...ordered.map((m) => m.name), '＋ Novo mercado'])
+      : 0
+    if (choice === null) return undefined
+    if (choice < ordered.length) return ordered[choice].id
+    const name = await askText('Nome do mercado', '', 'ex.: Atacadão Centro')
+    return name ? (await onCreateMarket(name)).id : undefined
+  }
+
+  const startShopping = async () => {
+    const id = await pickMarket()
+    if (!id) return
+    await db.setShopping(list.id, id)
+    await onListsChanged()
+  }
+
+  const changeMarket = async () => {
+    const id = await pickMarket()
+    if (!id) return
+    await db.setListMarket(list.id, id)
+    await onListsChanged()
+  }
+
   const toggle = async (item: ListItem, status: 'got' | 'missing') => {
     if (item.status === status) {
       await db.setItemStatus(item.id, undefined)
@@ -238,7 +281,7 @@ function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack
   const visible = shopping
     ? items.filter((i) => (filter === 'all' ? true : filter === 'got' ? i.status === 'got' : !i.status))
     : items
-  const estimate = useMemo(() => estimateTotal(items, prices, currentMarketId), [items, prices, currentMarketId])
+  const estimate = useMemo(() => estimateTotal(items, prices, shopMarket), [items, prices, shopMarket])
   const cart = cartTotal(items)
 
   return (
@@ -276,9 +319,17 @@ function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack
 
       {shopping && (
         <div className="shop-bar">
-          <strong>
-            🛒 {done} de {items.length} itens
-          </strong>
+          <span>
+            <strong>
+              🛒 {done} de {items.length} itens
+            </strong>
+            <div className="small">
+              {shopMarketName ?? 'Sem mercado'}{' '}
+              <button className="link small" onClick={changeMarket}>
+                trocar
+              </button>
+            </div>
+          </span>
           <div className="filters">
             {(
               [
@@ -303,9 +354,9 @@ function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack
             <ItemRow
               key={i.id}
               item={i}
-              price={i.barcode ? itemPrice(prices.get(i.barcode), currentMarketId) : {}}
+              price={i.barcode ? itemPrice(prices.get(i.barcode), shopMarket) : {}}
               shopping={shopping}
-              marketName={marketName}
+              shopMarket={shopMarket}
               onEdit={() => setSheet({ kind: 'edit', item: i })}
               onToggle={(s) => toggle(i, s)}
             />
@@ -338,7 +389,7 @@ function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack
           <button
             className="secondary"
             onClick={async () => {
-              await db.setShopping(list.id, false)
+              await db.setShopping(list.id, undefined)
               await onListsChanged()
             }}
           >
@@ -348,12 +399,7 @@ function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack
         </div>
       ) : (
         items.length > 0 && (
-          <button
-            onClick={async () => {
-              await db.setShopping(list.id, true)
-              await onListsChanged()
-            }}
-          >
+          <button onClick={startShopping}>
             🛒 Ir às compras
           </button>
         )
@@ -381,14 +427,12 @@ function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack
       {sheet?.kind === 'pay' && (
         <PaySheet
           item={sheet.item}
-          markets={markets}
-          marketId={currentMarketId ?? ''}
-          suggestion={sheet.item.barcode ? itemPrice(prices.get(sheet.item.barcode), currentMarketId).ref : undefined}
+          suggestion={sheet.item.barcode ? itemPrice(prices.get(sheet.item.barcode), shopMarket).ref : undefined}
           onClose={() => setSheet(null)}
-          onDone={async (cents, marketId) => {
+          onDone={async (cents) => {
             setSheet(null)
             navigator.vibrate?.(30)
-            await db.setItemStatus(sheet.item.id, 'got', { cents, marketId: marketId || undefined })
+            await db.setItemStatus(sheet.item.id, 'got', { cents, marketId: shopMarket })
             await reload()
           }}
         />
@@ -398,13 +442,12 @@ function ListDetail({ list, lists, markets, currentMarketId, dataVersion, onBack
           list={list}
           items={items}
           lists={lists}
-          markets={markets}
-          marketId={currentMarketId ?? ''}
+          marketName={shopMarketName}
           cartCents={cart}
           onClose={() => setSheet(null)}
-          onConfirm={async (marketId, leftover) => {
+          onConfirm={async (leftover) => {
             setSheet(null)
-            await db.finishPurchase(list.id, marketId || undefined, leftover)
+            await db.finishPurchase(list.id, leftover)
             setFilter('all')
             await reload()
             await onListsChanged()
@@ -443,13 +486,17 @@ interface RowProps {
   item: ListItem
   price: ReturnType<typeof itemPrice>
   shopping: boolean
-  marketName(id: string): string
+  shopMarket?: string
   onEdit(): void
   onToggle(s: 'got' | 'missing'): void
 }
 
-function ItemRow({ item, price, shopping, marketName, onEdit, onToggle }: RowProps) {
+function ItemRow({ item, price, shopping, shopMarket, onEdit, onToggle }: RowProps) {
   const q = formatQty(item.qty, item.unit)
+  const mult = priceMultiplier(item.qty, item.unit)
+  const paid = item.status === 'got' && item.paidCents ? item.paidCents : undefined
+  const unit = paid ?? price.ref?.priceCents
+  const each = mult > 1 ? ' cada' : ''
   return (
     <li className={`item ${item.status ?? ''}`}>
       <span className="item-main" role="button" tabIndex={0} onClick={onEdit}>
@@ -457,25 +504,25 @@ function ItemRow({ item, price, shopping, marketName, onEdit, onToggle }: RowPro
           {item.name}
           {q && <span className="qty">{q}</span>}
         </span>
-        {item.status === 'got' && item.paidCents ? (
-          <span className="small best">pago {formatCents(item.paidCents)}</span>
-        ) : price.last ? (
+        {paid ? (
+          <span className="small best">
+            pago {formatCents(paid)}
+            {each}
+          </span>
+        ) : price.ref ? (
           <span className="small muted">
-            último <strong className="price">{formatCents(price.last.priceCents)}</strong> · {marketName(price.last.marketId)} ·{' '}
-            {ago(price.last.createdAt)}
-            {price.here && <> · aqui {formatCents(price.here.priceCents)}</>}
+            último{shopping && shopMarket && price.ref.marketId === shopMarket ? ' aqui' : ''}{' '}
+            <strong className="price">{formatCents(price.ref.priceCents)}</strong>
+            {each} · {ago(price.ref.createdAt)}
             {item.linkGuess && <span className="tag">palpite</span>}
-            {price.cheaper && (
-              <span className="best">
-                {' '}
-                · menor {formatCents(price.cheaper.priceCents)} no {marketName(price.cheaper.marketId)}
-              </span>
-            )}
           </span>
         ) : (
           <span className="small muted">sem preço salvo</span>
         )}
       </span>
+      {unit !== undefined && (
+        <span className={`line-total ${paid ? 'best' : ''}`}>{formatCents(Math.round(unit * mult))}</span>
+      )}
       {shopping && (
         <span className="item-actions">
           <button

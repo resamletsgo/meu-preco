@@ -944,3 +944,12 @@ textarea {
 .purchase-items li.missing {
   color: var(--danger);
 }
+
+.line-total {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shop-bar button.link {
+  padding: 0 4px;
+}

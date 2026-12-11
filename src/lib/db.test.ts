@@ -106,8 +106,9 @@ describe('listas de compras', () => {
       { name: 'leite', qty: 2 },
       { name: 'café', qty: 1 },
     ])
-    await db.setShopping(l.id, true)
+    await db.setShopping(l.id, m.id)
     expect((await db.getList(l.id))?.shoppingSince).toBeTypeOf('number')
+    expect((await db.getList(l.id))?.marketId).toBe(m.id)
 
     await db.setItemStatus(arroz.id, 'got', { cents: 2590, marketId: m.id })
     await db.setItemStatus(leite.id, 'got', { cents: 499, marketId: m.id })
@@ -123,13 +124,15 @@ describe('listas de compras', () => {
     await db.setItemStatus(arroz.id, 'got', { cents: 2490, marketId: m.id })
     expect((await db.listPrices('789')).map((p) => p.priceCents)).toEqual([2490])
 
-    const purchase = await db.finishPurchase(l.id, m.id, { kind: 'move', listId: other.id })
+    const purchase = await db.finishPurchase(l.id, { kind: 'move', listId: other.id })
+    expect(purchase.marketId).toBe(m.id)
     expect(purchase.totalCents).toBe(2490 + 499 * 2)
     expect(purchase.items).toHaveLength(3)
     expect(await db.listItems(l.id)).toEqual([])
     const moved = await db.listItems(other.id)
     expect(moved.map((i) => [i.name, i.status])).toEqual([['café', undefined]])
     expect((await db.getList(l.id))?.shoppingSince).toBeUndefined()
+    expect((await db.getList(l.id))?.marketId).toBeUndefined()
     expect((await db.listPurchases()).map((p) => p.id)).toEqual([purchase.id])
   })
 
