@@ -153,3 +153,26 @@ describe('listas de compras', () => {
     expect(await db.listItems(l.id)).toEqual([])
   })
 })
+
+describe('vincular código de barras', () => {
+  it('passa preços e itens de um produto sem código para o código lido', async () => {
+    const m = await db.addMarket('A')
+    const l = await db.addList('L')
+    const [it1] = await db.addItems(l.id, [{ name: 'leite', qty: 1 }])
+    await db.setItemStatus(it1.id, 'got', { cents: 499, marketId: m.id })
+    expect((await db.listItems(l.id))[0].barcode).toBe('nome:leite')
+
+    await db.linkBarcode('nome:leite', '7891000100103')
+    expect(await db.getProduct('nome:leite')).toBeUndefined()
+    expect((await db.getProduct('7891000100103'))?.name).toBe('leite')
+    expect((await db.listPrices('7891000100103')).map((p) => p.priceCents)).toEqual([499])
+    expect((await db.listItems(l.id))[0].barcode).toBe('7891000100103')
+  })
+
+  it('não apaga um produto que já tem código', async () => {
+    await db.touchProduct('111')
+    await db.linkBarcode('111', '222', 'Arroz')
+    expect(await db.getProduct('111')).toBeDefined()
+    expect((await db.getProduct('222'))?.name).toBe('Arroz')
+  })
+})

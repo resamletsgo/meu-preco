@@ -1,6 +1,7 @@
 import { askConfirm, askText } from './Dialog'
 import { useEffect, useMemo, useState } from 'react'
-import { addPrice, deletePrice, deleteProduct, getProduct, listPrices, updateProduct } from '../lib/db'
+import { addPrice, deletePrice, deleteProduct, getProduct, linkBarcode, listPrices, updateProduct } from '../lib/db'
+import { ScanSheet } from './ListSheets'
 import { bestElsewhere, compareEntries } from '../lib/compare'
 import { displayCode } from '../lib/receiptMatch'
 import { formatCents, formatDate, formatDateTime, parsePriceToCents } from '../lib/money'
@@ -18,9 +19,12 @@ interface Props {
   currentMarketId?: string
   onCreateMarket(name: string): Promise<Market>
   onClose(): void
+  /** O produto passou a ter outro código (vinculou o código de barras). */
+  onReplace(barcode: string): void
 }
 
-export function ProductView({ barcode, markets, currentMarketId, onCreateMarket, onClose }: Props) {
+export function ProductView({ barcode, markets, currentMarketId, onCreateMarket, onClose, onReplace }: Props) {
+  const [linking, setLinking] = useState(false)
   const [product, setProduct] = useState<Product | undefined>()
   const [prices, setPrices] = useState<PriceEntry[]>([])
   const [name, setName] = useState('')
@@ -101,6 +105,22 @@ export function ProductView({ barcode, markets, currentMarketId, onCreateMarket,
           }}
         />
         <p className="muted code">Código: {displayCode(barcode)}</p>
+        {!/^\d+$/.test(barcode) && (
+          <button className="secondary" onClick={() => setLinking(true)}>
+            ▦ Vincular código de barras
+          </button>
+        )}
+        {linking && (
+          <ScanSheet
+            title="Leia o código de barras deste produto"
+            onClose={() => setLinking(false)}
+            onCode={async (code) => {
+              setLinking(false)
+              navigator.vibrate?.(80)
+              onReplace(await linkBarcode(barcode, code))
+            }}
+          />
+        )}
       </div>
 
       <form className="card price-form" onSubmit={save}>

@@ -26,10 +26,12 @@ interface EditProps {
   onSave(patch: ItemPatch): void
   onDelete(): void
   onOpenProduct(barcode: string): void
+  /** Ler o código de barras do produto (liga o item a ele). */
+  onScan(): void
   onClose(): void
 }
 
-export function ItemEditor({ item, products, hasPrice, onSave, onDelete, onOpenProduct, onClose }: EditProps) {
+export function ItemEditor({ item, products, hasPrice, onSave, onDelete, onOpenProduct, onScan, onClose }: EditProps) {
   const [name, setName] = useState(item.name)
   const [qty, setQty] = useState(String(item.qty).replace('.', ','))
   const [unit, setUnit] = useState(item.unit ?? '')
@@ -77,6 +79,9 @@ export function ItemEditor({ item, products, hasPrice, onSave, onDelete, onOpenP
             </span>
             <button type="button" className="link" onClick={() => setPicking(true)}>
               Trocar
+            </button>
+            <button type="button" className="link" onClick={onScan}>
+              ▦ Ler código
             </button>
             {linked && (
               <button type="button" className="link" onClick={() => onOpenProduct(linked.barcode)}>
@@ -426,9 +431,17 @@ export function MoveSheet({ items, lists, currentListId, onMove, onClose }: Move
 
 // ---------- Ler código para adicionar ----------
 
-export function ScanSheet({ onCode, onClose }: { onCode(code: string): void; onClose(): void }) {
+export function ScanSheet({
+  title = 'Adicionar pelo código de barras',
+  onCode,
+  onClose,
+}: {
+  title?: string
+  onCode(code: string): void
+  onClose(): void
+}) {
   return (
-    <Sheet title="Adicionar pelo código de barras" onClose={onClose}>
+    <Sheet title={title} onClose={onClose}>
       <div className="sheet-scroll">
         <ScanView onCode={onCode} />
       </div>

@@ -149,6 +149,7 @@ function ListDetail({
     | { kind: 'paste' }
     | { kind: 'move' }
     | { kind: 'scan' }
+    | { kind: 'linkScan'; item: ListItem }
     | null
   >(null)
   const shopping = !!list.shoppingSince
@@ -412,6 +413,7 @@ function ListDetail({
           hasPrice={hasPrice}
           onClose={() => setSheet(null)}
           onOpenProduct={onOpenProduct}
+          onScan={() => setSheet({ kind: 'linkScan', item: sheet.item })}
           onDelete={async () => {
             setSheet(null)
             await db.deleteItems([sheet.item.id])
@@ -478,6 +480,21 @@ function ListDetail({
         />
       )}
       {sheet?.kind === 'scan' && <ScanSheet onClose={() => setSheet(null)} onCode={addByCode} />}
+      {sheet?.kind === 'linkScan' && (
+        <ScanSheet
+          title={`Código de barras de "${sheet.item.name}"`}
+          onClose={() => setSheet({ kind: 'edit', item: sheet.item })}
+          onCode={async (code) => {
+            const it = sheet.item
+            setSheet(null)
+            navigator.vibrate?.(80)
+            // Um palpite não é do item: só liga ao código, sem juntar o produto do palpite.
+            await db.linkBarcode(it.linkGuess ? undefined : it.barcode, code, it.name)
+            await db.updateItem(it.id, { barcode: code, linkGuess: undefined })
+            await reload()
+          }}
+        />
+      )}
     </section>
   )
 }

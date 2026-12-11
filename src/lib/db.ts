@@ -208,6 +208,52 @@ export async function deleteProduct(barcode: string) {
   changed()
 }
 
+/**
+ * Liga um código de barras a um produto. Se o produto atual é "sem código"
+ * (veio do cupom ou da lista), tudo dele passa para o código lido: preços,
+ * códigos do cupom e itens de lista. Devolve o código final.
+ */
+export async function linkBarcode(fromKey: string | undefined, code: string, name?: string): Promise<string> {
+  if (fromKey === code) return code
+  const now = Date.now()
+  const tx = (await db()).transaction(['products', 'prices', 'listItems', 'outbox'], 'readwrite')
+  const products = tx.objectStore('products')
+  const from = fromKey ? await products.get(fromKey) : undefined
+  const existing = await products.get(code)
+  const target: Product = existing
+    ? { ...existing, lastSeenAt: Math.max(existing.lastSeenAt, now) }
+    : { barcode: code, createdAt: now, lastSeenAt: now }
+  if (!target.name) target.name = from?.name || name
+  if (!target.brand && from?.brand) target.brand = from.brand
+  const merge = fromKey && !/^\d+$/.test(fromKey)
+  if (merge && from) {
+    const aliases = [...(target.aliases ?? []), ...(from.aliases ?? [])]
+    if (aliases.length) target.aliases = [...new Set(aliases)]
+    const prices = tx.objectStore('prices')
+    for (const p of await prices.index('byBarcode').getAll(fromKey)) {
+      await prices.put({ ...p, barcode: code })
+      await track(tx, 'prices', p.id, now)
+    }
+    await products.delete(fromKey)
+    await track(tx, 'products', fromKey, now)
+  }
+  await products.put(target)
+  await track(tx, 'products', code, now)
+  if (merge) {
+    const items = tx.objectStore('listItems')
+    for (const it of await items.getAll()) {
+      if (it.barcode !== fromKey) continue
+      const next: ListItem = { ...it, barcode: code, updatedAt: now }
+      delete next.linkGuess
+      await items.put(next)
+      await track(tx, 'listItems', it.id, now)
+    }
+  }
+  await tx.done
+  changed()
+  return code
+}
+
 // ---------- Preços ----------
 
 export async function addPrice(

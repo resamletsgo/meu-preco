@@ -35,7 +35,7 @@ function writeSaved(id: string | undefined) {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('scan')
+  const [tab, setTab] = useState<Tab>('lists')
   const [markets, setMarkets] = useState<Market[]>([])
   const [currentMarketId, setCurrentMarketIdState] = useState<string | undefined>(
     readSaved,
@@ -162,6 +162,7 @@ export default function App() {
             currentMarketId={currentMarketId}
             onCreateMarket={createMarket}
             onClose={closeProduct}
+            onReplace={setOpenBarcode}
           />
         ) : tab === 'scan' ? (
           <ScanView onCode={onScanned} onReceipt={() => setTab('receipt')} />
