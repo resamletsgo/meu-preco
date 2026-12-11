@@ -1,11 +1,30 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { newId } from './id'
-import type { Backup, ImportedReceipt, Market, PriceEntry, Product } from './types'
+import { priceMultiplier, productKeyForName } from './listText'
+import type {
+  Backup,
+  ImportedReceipt,
+  ItemStatus,
+  ListItem,
+  Market,
+  PriceEntry,
+  Product,
+  Purchase,
+  ShoppingList,
+} from './types'
 
 /** Tipos de registro que vão para a nuvem (nome do store no IndexedDB). */
-export type SyncKind = 'markets' | 'products' | 'prices' | 'receipts'
-export const SYNC_KINDS: SyncKind[] = ['markets', 'products', 'prices', 'receipts']
-const KEY_FIELD: Record<SyncKind, string> = { markets: 'id', products: 'barcode', prices: 'id', receipts: 'key' }
+export type SyncKind = 'markets' | 'products' | 'prices' | 'receipts' | 'lists' | 'listItems' | 'purchases'
+export const SYNC_KINDS: SyncKind[] = ['markets', 'products', 'prices', 'receipts', 'lists', 'listItems', 'purchases']
+const KEY_FIELD: Record<SyncKind, string> = {
+  markets: 'id',
+  products: 'barcode',
+  prices: 'id',
+  receipts: 'key',
+  lists: 'id',
+  listItems: 'id',
+  purchases: 'id',
+}
 
 /** Alteração local ainda não enviada para a nuvem. */
 export interface OutboxEntry {
@@ -23,6 +42,9 @@ interface MeuPrecoDB extends DBSchema {
   markets: { key: string; value: Market }
   products: { key: string; value: Product; indexes: { byLastSeen: number; byAlias: string } }
   receipts: { key: string; value: ImportedReceipt }
+  lists: { key: string; value: ShoppingList }
+  listItems: { key: string; value: ListItem; indexes: { byList: string } }
+  purchases: { key: string; value: Purchase }
   prices: {
     key: string
     value: PriceEntry
@@ -33,7 +55,7 @@ interface MeuPrecoDB extends DBSchema {
 let dbPromise: Promise<IDBPDatabase<MeuPrecoDB>> | undefined
 
 function db() {
-  dbPromise ??= openDB<MeuPrecoDB>('meu-preco', 3, {
+  dbPromise ??= openDB<MeuPrecoDB>('meu-preco', 4, {
     upgrade(d, oldVersion, _newVersion, tx) {
       if (oldVersion < 1) {
         d.createObjectStore('markets', { keyPath: 'id' })
@@ -52,6 +74,12 @@ function db() {
         // Versão 3: sincronização com a nuvem.
         d.createObjectStore('outbox', { keyPath: 'key' })
         d.createObjectStore('meta')
+      }
+      if (oldVersion < 4) {
+        // Versão 4: listas de compras.
+        d.createObjectStore('lists', { keyPath: 'id' })
+        d.createObjectStore('listItems', { keyPath: 'id' }).createIndex('byList', 'listId')
+        d.createObjectStore('purchases', { keyPath: 'id' })
       }
     },
   })
@@ -281,6 +309,246 @@ export async function saveReceipt(
   changed()
 }
 
+// ---------- Listas de compras ----------
+
+export async function listLists(): Promise<ShoppingList[]> {
+  const all = await (await db()).getAll('lists')
+  return all.sort((a, b) => a.createdAt - b.createdAt)
+}
+
+export async function getList(id: string): Promise<ShoppingList | undefined> {
+  return (await db()).get('lists', id)
+}
+
+export async function addList(name: string): Promise<ShoppingList> {
+  const now = Date.now()
+  const list: ShoppingList = { id: newId(), name: name.trim(), createdAt: now, updatedAt: now }
+  const tx = (await db()).transaction(['lists', 'outbox'], 'readwrite')
+  await Promise.all([tx.objectStore('lists').put(list), track(tx, 'lists', list.id, now)])
+  await tx.done
+  changed()
+  return list
+}
+
+async function patchList(id: string, patch: Partial<ShoppingList>) {
+  const now = Date.now()
+  const tx = (await db()).transaction(['lists', 'outbox'], 'readwrite')
+  const l = await tx.objectStore('lists').get(id)
+  if (l) {
+    const next = { ...l, ...patch, updatedAt: now }
+    for (const k of Object.keys(patch) as (keyof ShoppingList)[]) if (patch[k] === undefined) delete next[k]
+    await Promise.all([tx.objectStore('lists').put(next), track(tx, 'lists', id, now)])
+  }
+  await tx.done
+  if (l) changed()
+}
+
+export async function renameList(id: string, name: string) {
+  await patchList(id, { name: name.trim() })
+}
+
+/** Liga ou desliga o Modo Compra da lista. */
+export async function setShopping(id: string, on: boolean) {
+  await patchList(id, { shoppingSince: on ? Date.now() : undefined })
+}
+
+/** Apaga a lista e os itens dela (o histórico de compras fica). */
+export async function deleteList(id: string) {
+  const tx = (await db()).transaction(['lists', 'listItems', 'outbox'], 'readwrite')
+  const keys = await tx.objectStore('listItems').index('byList').getAllKeys(id)
+  await Promise.all([
+    ...keys.map((k) => tx.objectStore('listItems').delete(k)),
+    ...keys.map((k) => track(tx, 'listItems', k)),
+    tx.objectStore('lists').delete(id),
+    track(tx, 'lists', id),
+  ])
+  await tx.done
+  changed()
+}
+
+export async function listItems(listId: string): Promise<ListItem[]> {
+  const all = await (await db()).getAllFromIndex('listItems', 'byList', listId)
+  return all.sort((a, b) => a.createdAt - b.createdAt)
+}
+
+/** Quantos itens cada lista tem. */
+export async function countItemsByList(): Promise<Map<string, number>> {
+  const map = new Map<string, number>()
+  for (const i of await (await db()).getAll('listItems')) map.set(i.listId, (map.get(i.listId) ?? 0) + 1)
+  return map
+}
+
+export type NewListItem = Pick<ListItem, 'name' | 'qty'> & Partial<Pick<ListItem, 'unit' | 'barcode' | 'linkGuess'>>
+
+export async function addItems(listId: string, items: NewListItem[]): Promise<ListItem[]> {
+  const now = Date.now()
+  const tx = (await db()).transaction(['listItems', 'outbox'], 'readwrite')
+  const out: ListItem[] = []
+  items.forEach((it, i) => {
+    const item: ListItem = { id: newId(), listId, name: it.name.trim(), qty: it.qty, createdAt: now + i, updatedAt: now }
+    if (it.unit) item.unit = it.unit
+    if (it.barcode) item.barcode = it.barcode
+    if (it.barcode && it.linkGuess) item.linkGuess = true
+    out.push(item)
+  })
+  await Promise.all(out.flatMap((it) => [tx.objectStore('listItems').put(it), track(tx, 'listItems', it.id, now)]))
+  await tx.done
+  changed()
+  return out
+}
+
+export type ItemPatch = Partial<Pick<ListItem, 'name' | 'qty' | 'unit' | 'barcode' | 'linkGuess' | 'listId'>>
+
+/** Altera um item. Campos com valor undefined no patch são apagados. */
+export async function updateItem(id: string, patch: ItemPatch) {
+  const now = Date.now()
+  const tx = (await db()).transaction(['listItems', 'outbox'], 'readwrite')
+  const it = await tx.objectStore('listItems').get(id)
+  if (it) {
+    const next: ListItem = { ...it, ...patch, updatedAt: now }
+    for (const k of Object.keys(patch) as (keyof ItemPatch)[]) if (patch[k] === undefined) delete next[k]
+    if (!next.barcode) delete next.linkGuess
+    await Promise.all([tx.objectStore('listItems').put(next), track(tx, 'listItems', id, now)])
+  }
+  await tx.done
+  if (it) changed()
+}
+
+export async function deleteItems(ids: string[]) {
+  const tx = (await db()).transaction(['listItems', 'outbox'], 'readwrite')
+  await Promise.all(ids.flatMap((id) => [tx.objectStore('listItems').delete(id), track(tx, 'listItems', id)]))
+  await tx.done
+  changed()
+}
+
+export async function moveItems(ids: string[], listId: string) {
+  for (const id of ids) await updateItem(id, { listId })
+}
+
+/**
+ * Marca o item na compra (✓ peguei, ✕ não achei, ou desmarca). Com ✓ e preço
+ * pago, o preço também entra no histórico de preços do produto, no mercado
+ * escolhido. Se o item não tem produto ligado, cria um produto pelo nome.
+ */
+export async function setItemStatus(
+  id: string,
+  status: ItemStatus | undefined,
+  paid?: { cents?: number; marketId?: string },
+) {
+  const now = Date.now()
+  const tx = (await db()).transaction(['listItems', 'products', 'prices', 'outbox'], 'readwrite')
+  const items = tx.objectStore('listItems')
+  const it = await items.get(id)
+  if (!it) {
+    await tx.done
+    return
+  }
+  const next: ListItem = { ...it, updatedAt: now }
+  if (status) next.status = status
+  else delete next.status
+  const cents = status === 'got' ? paid?.cents : undefined
+  if (cents) next.paidCents = cents
+  else delete next.paidCents
+
+  const prices = tx.objectStore('prices')
+  if (cents && paid?.marketId) {
+    const products = tx.objectStore('products')
+    const barcode = it.barcode ?? productKeyForName(it.name)
+    const existing = await products.get(barcode)
+    const product: Product = existing
+      ? { ...existing, lastSeenAt: now }
+      : { barcode, name: it.name, createdAt: now, lastSeenAt: now }
+    await products.put(product)
+    await track(tx, 'products', barcode, now)
+    const priceId = it.priceId ?? newId()
+    const old = it.priceId ? await prices.get(it.priceId) : undefined
+    await prices.put({ id: priceId, barcode, marketId: paid.marketId, priceCents: cents, createdAt: old?.createdAt ?? now })
+    await track(tx, 'prices', priceId, now)
+    next.priceId = priceId
+    next.barcode = barcode
+    delete next.linkGuess
+  } else if (it.priceId) {
+    await prices.delete(it.priceId)
+    await track(tx, 'prices', it.priceId, now)
+    delete next.priceId
+  }
+  await items.put(next)
+  await track(tx, 'listItems', id, now)
+  await tx.done
+  changed()
+}
+
+export type LeftoverAction = { kind: 'keep' } | { kind: 'remove' } | { kind: 'move'; listId: string }
+
+/**
+ * Finaliza a compra: guarda no histórico de compras, tira da lista o que foi
+ * pego e decide o que fazer com o que faltou (fica, vai para outra lista ou sai).
+ */
+export async function finishPurchase(listId: string, marketId: string | undefined, leftover: LeftoverAction) {
+  const now = Date.now()
+  const tx = (await db()).transaction(['lists', 'listItems', 'purchases', 'outbox'], 'readwrite')
+  const list = await tx.objectStore('lists').get(listId)
+  const items = (await tx.objectStore('listItems').index('byList').getAll(listId)).sort((a, b) => a.createdAt - b.createdAt)
+  const purchase: Purchase = {
+    id: newId(),
+    listId,
+    listName: list?.name ?? 'Lista',
+    finishedAt: now,
+    items: items.map((i) => {
+      const p: Purchase['items'][number] = { name: i.name, qty: i.qty }
+      if (i.unit) p.unit = i.unit
+      if (i.barcode && !i.linkGuess) p.barcode = i.barcode
+      if (i.status) p.status = i.status
+      if (i.paidCents) p.paidCents = i.paidCents
+      return p
+    }),
+    totalCents: items.reduce(
+      (s, i) => s + (i.status === 'got' && i.paidCents ? Math.round(i.paidCents * priceMultiplier(i.qty, i.unit)) : 0),
+      0,
+    ),
+  }
+  if (marketId) purchase.marketId = marketId
+  if (list?.shoppingSince) purchase.startedAt = list.shoppingSince
+  await tx.objectStore('purchases').put(purchase)
+  await track(tx, 'purchases', purchase.id, now)
+
+  const store = tx.objectStore('listItems')
+  for (const i of items) {
+    if (i.status === 'got' || leftover.kind === 'remove') {
+      await store.delete(i.id)
+    } else {
+      const next: ListItem = { ...i, updatedAt: now }
+      delete next.status
+      delete next.paidCents
+      delete next.priceId
+      if (leftover.kind === 'move') next.listId = leftover.listId
+      await store.put(next)
+    }
+    await track(tx, 'listItems', i.id, now)
+  }
+  if (list) {
+    const l = { ...list, updatedAt: now }
+    delete l.shoppingSince
+    await tx.objectStore('lists').put(l)
+    await track(tx, 'lists', listId, now)
+  }
+  await tx.done
+  changed()
+  return purchase
+}
+
+export async function listPurchases(): Promise<Purchase[]> {
+  const all = await (await db()).getAll('purchases')
+  return all.sort((a, b) => b.finishedAt - a.finishedAt)
+}
+
+export async function deletePurchase(id: string) {
+  const tx = (await db()).transaction(['purchases', 'outbox'], 'readwrite')
+  await Promise.all([tx.objectStore('purchases').delete(id), track(tx, 'purchases', id)])
+  await tx.done
+  changed()
+}
+
 // ---------- Backup ----------
 
 export async function exportBackup(): Promise<Backup> {
@@ -293,6 +561,9 @@ export async function exportBackup(): Promise<Backup> {
     products: await d.getAll('products'),
     prices: await d.getAll('prices'),
     receipts: await d.getAll('receipts'),
+    lists: await d.getAll('lists'),
+    listItems: await d.getAll('listItems'),
+    purchases: await d.getAll('purchases'),
   }
 }
 
@@ -303,8 +574,20 @@ export async function importBackup(data: unknown): Promise<{ markets: number; pr
     throw new Error('Arquivo de backup inválido.')
   }
   const receipts = Array.isArray(b.receipts) ? b.receipts : []
-  const tx = (await db()).transaction(['markets', 'products', 'prices', 'receipts', 'outbox'], 'readwrite')
+  const lists = Array.isArray(b.lists) ? b.lists : []
+  const listItems = Array.isArray(b.listItems) ? b.listItems : []
+  const purchases = Array.isArray(b.purchases) ? b.purchases : []
+  const tx = (await db()).transaction(
+    ['markets', 'products', 'prices', 'receipts', 'lists', 'listItems', 'purchases', 'outbox'],
+    'readwrite',
+  )
   await Promise.all([
+    ...lists.map((r) => tx.objectStore('lists').put(r)),
+    ...lists.map((r) => track(tx, 'lists', r.id)),
+    ...listItems.map((r) => tx.objectStore('listItems').put(r)),
+    ...listItems.map((r) => track(tx, 'listItems', r.id)),
+    ...purchases.map((r) => tx.objectStore('purchases').put(r)),
+    ...purchases.map((r) => track(tx, 'purchases', r.id)),
     ...receipts.map((r) => tx.objectStore('receipts').put(r)),
     ...receipts.map((r) => track(tx, 'receipts', r.key)),
     ...b.markets.map((m) => tx.objectStore('markets').put(m)),
@@ -368,6 +651,9 @@ export async function enqueueEverything() {
   for (const p of await tx.objectStore('products').getAll()) await add('products', p.barcode, p.lastSeenAt)
   for (const p of await tx.objectStore('prices').getAll()) await add('prices', p.id, p.createdAt)
   for (const r of await tx.objectStore('receipts').getAll()) await add('receipts', r.key, r.importedAt)
+  for (const r of await tx.objectStore('lists').getAll()) await add('lists', r.id, r.updatedAt)
+  for (const r of await tx.objectStore('listItems').getAll()) await add('listItems', r.id, r.updatedAt)
+  for (const r of await tx.objectStore('purchases').getAll()) await add('purchases', r.id, r.finishedAt)
   await tx.done
 }
 

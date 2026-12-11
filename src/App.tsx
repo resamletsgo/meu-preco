@@ -7,12 +7,13 @@ import { ProductView } from './components/ProductView'
 import { HistoryView } from './components/HistoryView'
 import { MarketsView } from './components/MarketsView'
 import { ReceiptView } from './components/ReceiptView'
+import { ListsView } from './components/ListsView'
 import { DialogHost } from './components/Dialog'
 import { ARTIFACT, storage } from './lib/env'
 import { getSyncStatus, onRemoteData, onSyncStatus, startSync } from './lib/sync'
 import { LoginScreen } from './components/LoginScreen'
 
-type Tab = 'scan' | 'receipt' | 'history' | 'markets'
+type Tab = 'scan' | 'lists' | 'receipt' | 'history' | 'markets'
 const CURRENT_MARKET_KEY = 'meu-preco:mercado-atual'
 
 // localStorage pode não existir (ex.: página dentro do Claude).
@@ -162,6 +163,13 @@ export default function App() {
           />
         ) : tab === 'scan' ? (
           <ScanView onCode={onScanned} onReceipt={() => setTab('receipt')} />
+        ) : tab === 'lists' ? (
+          <ListsView
+            markets={markets}
+            currentMarketId={currentMarketId}
+            dataVersion={dataVersion}
+            onOpenProduct={openProduct}
+          />
         ) : tab === 'receipt' ? (
           <ReceiptView
             markets={markets}
@@ -187,6 +195,7 @@ export default function App() {
         {(
           [
             ['scan', 'Escanear', '▦'],
+            ['lists', 'Listas', '✓'],
             ['receipt', 'Cupom', '🧾'],
             ['history', 'Histórico', '☰'],
             ['markets', 'Mercados', '⌂'],

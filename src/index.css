@@ -664,3 +664,283 @@ button.save-all {
 .login .card {
   width: 100%;
 }
+
+/* Listas de compras */
+textarea {
+  font: inherit;
+  color: inherit;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 16px;
+  resize: vertical;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sheet {
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+
+.sheet .field input:not([type='radio']):not([type='checkbox']),
+.sheet .field select:not(.inline) {
+  width: 100%;
+}
+
+.sheet input[type='radio'],
+.sheet input[type='checkbox'] {
+  width: auto;
+  flex: none;
+  margin: 0;
+}
+
+.items.card,
+.lists .list.card,
+.purchases.card {
+  padding: 4px 12px;
+}
+
+.purchases .link {
+  margin: 8px 0 4px;
+  padding: 6px 0;
+}
+
+.sheet .scan {
+  margin: 0;
+}
+
+.danger-text {
+  color: var(--danger) !important;
+}
+
+.lists > button {
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.lists .list li {
+  cursor: pointer;
+}
+
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.list-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1.15rem;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-head button.icon {
+  font-size: 1.4rem;
+  padding: 2px 10px;
+}
+
+.add-bar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.add-bar input {
+  flex: 1;
+  min-width: 0;
+}
+
+.add-bar button {
+  padding: 10px 13px;
+}
+
+.shop-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.filters {
+  display: flex;
+  gap: 4px;
+}
+
+.filters button {
+  padding: 6px 10px;
+  font-size: 0.85rem;
+}
+
+.items .item {
+  align-items: center;
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.item-title {
+  font-weight: 600;
+}
+
+.item .qty {
+  margin-left: 8px;
+  font-weight: normal;
+  color: var(--muted);
+}
+
+.item .price {
+  color: var(--text);
+}
+
+.item.got .item-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.item.missing .item-title {
+  color: var(--danger);
+}
+
+.item-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.item-actions button {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  font-size: 1.1rem;
+}
+
+.item-actions .miss.on {
+  background: var(--danger);
+  color: #fff;
+}
+
+.totals {
+  display: flex;
+  gap: 12px;
+}
+
+.totals > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.totals strong {
+  font-size: 1.2rem;
+}
+
+.list-detail > button,
+.list-detail > .row {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.linked {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.linked > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker,
+.checklist {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.picker button.secondary {
+  width: 100%;
+  text-align: left;
+  font-weight: normal;
+}
+
+.checklist label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.choices {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin: 0;
+}
+
+.choices label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  flex-wrap: wrap;
+}
+
+.choices select {
+  padding: 4px 8px;
+}
+
+.purchases li.purchase {
+  display: block;
+}
+
+.purchase-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.purchase-head .right {
+  text-align: right;
+}
+
+.purchase-items {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 0.9rem;
+}
+
+.purchases .purchase-items li {
+  padding: 4px 0;
+  border: 0;
+}
+
+.purchase-items li.missing {
+  color: var(--danger);
+}

@@ -27,7 +27,9 @@ export function receiptAlias(cnpj: string | undefined, code: string | undefined)
 
 /** Como mostrar o código do produto (produtos do cupom sem EAN têm uma chave interna). */
 export function displayCode(barcode: string): string {
-  return barcode.startsWith('cupom:') ? 'sem código de barras (veio do cupom)' : barcode
+  if (barcode.startsWith('cupom:')) return 'sem código de barras (veio do cupom)'
+  if (barcode.startsWith('nome:')) return 'sem código de barras (veio da lista)'
+  return barcode
 }
 
 /** Código usado para um produto novo que veio do cupom sem EAN. */

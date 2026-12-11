@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 type Request = { id: number } & (
   | { kind: 'text'; title: string; initial: string; placeholder?: string; resolve(v: string | null): void }
   | { kind: 'confirm'; title: string; confirmLabel: string; resolve(v: boolean): void }
+  | { kind: 'choice'; title: string; options: string[]; resolve(v: number | null): void }
 )
 
 let current: Request | null = null
@@ -35,6 +36,11 @@ export function askConfirm(title: string, confirmLabel = 'Apagar'): Promise<bool
   return new Promise((resolve) => open({ kind: 'confirm', title, confirmLabel, resolve }))
 }
 
+/** Pergunta com várias opções. Devolve o índice escolhido ou null (cancelar). */
+export function askChoice(title: string, options: string[]): Promise<number | null> {
+  return new Promise((resolve) => open({ kind: 'choice', title, options, resolve }))
+}
+
 export function DialogHost() {
   const req = useSyncExternalStore(
     (l) => {
@@ -59,13 +65,43 @@ function DialogView({ req }: { req: Request }) {
   const cancel = () => {
     close()
     if (req.kind === 'text') req.resolve(null)
+    else if (req.kind === 'choice') req.resolve(null)
     else req.resolve(false)
   }
 
   const ok = () => {
     close()
     if (req.kind === 'text') req.resolve(value.trim() || null)
+    else if (req.kind === 'choice') req.resolve(0)
     else req.resolve(true)
+  }
+
+  if (req.kind === 'choice') {
+    return (
+      <div className="dialog-backdrop" onClick={cancel}>
+        <div className="dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+          <p className="dialog-title">{req.title}</p>
+          <div className="stack">
+            {req.options.map((o, i) => (
+              <button
+                key={o}
+                type="button"
+                className={i === 0 ? '' : 'secondary'}
+                onClick={() => {
+                  close()
+                  req.resolve(i)
+                }}
+              >
+                {o}
+              </button>
+            ))}
+            <button type="button" className="link" onClick={cancel}>
+              Cancelar
+            </button>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (
