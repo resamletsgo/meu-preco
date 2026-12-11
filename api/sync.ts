@@ -26,7 +26,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 
 export type Query = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>
 
-const KINDS = new Set(['markets', 'products', 'prices', 'receipts'])
+const KINDS = new Set(['markets', 'products', 'prices', 'receipts', 'lists', 'listItems', 'purchases'])
 export const MAX_PUSH = 500
 export const PAGE = 1000
 

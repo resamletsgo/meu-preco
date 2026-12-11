@@ -51,4 +51,66 @@ export interface Backup {
   products: Product[]
   prices: PriceEntry[]
   receipts?: ImportedReceipt[]
+  lists?: ShoppingList[]
+  listItems?: ListItem[]
+  purchases?: Purchase[]
+}
+
+// ---------- Listas de compras ----------
+
+export interface ShoppingList {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt: number
+  /** Quando começou o Modo Compra (ausente = lista parada). */
+  shoppingSince?: number
+  /** Mercado da compra em andamento (escolhido ao ir às compras). */
+  marketId?: string
+}
+
+/** Situação do item durante a compra. */
+export type ItemStatus = 'got' | 'missing'
+
+export interface ListItem {
+  id: string
+  listId: string
+  /** Como a pessoa escreveu, sem a quantidade ("arroz"). */
+  name: string
+  qty: number
+  /** "kg", "un", "pct"... (opcional). */
+  unit?: string
+  /** Produto salvo ligado a este item (para mostrar o último preço). */
+  barcode?: string
+  /** true = ligação feita pelo app (palpite pelo nome), não confirmada. */
+  linkGuess?: boolean
+  status?: ItemStatus
+  /** Preço pago por unidade, digitado ao marcar ✓. */
+  paidCents?: number
+  /** Registro no histórico de preços criado com o preço pago. */
+  priceId?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface PurchaseItem {
+  name: string
+  qty: number
+  unit?: string
+  barcode?: string
+  status?: ItemStatus
+  paidCents?: number
+}
+
+/** Compra finalizada (histórico de compras). */
+export interface Purchase {
+  id: string
+  listId: string
+  listName: string
+  marketId?: string
+  startedAt?: number
+  finishedAt: number
+  items: PurchaseItem[]
+  /** Soma dos preços pagos digitados. */
+  totalCents: number
 }

@@ -7,12 +7,13 @@ import { ProductView } from './components/ProductView'
 import { HistoryView } from './components/HistoryView'
 import { MarketsView } from './components/MarketsView'
 import { ReceiptView } from './components/ReceiptView'
+import { ListsView } from './components/ListsView'
 import { DialogHost } from './components/Dialog'
 import { ARTIFACT, storage } from './lib/env'
 import { getSyncStatus, onRemoteData, onSyncStatus, startSync } from './lib/sync'
 import { LoginScreen } from './components/LoginScreen'
 
-type Tab = 'scan' | 'receipt' | 'history' | 'markets'
+type Tab = 'scan' | 'lists' | 'receipt' | 'history' | 'markets'
 const CURRENT_MARKET_KEY = 'meu-preco:mercado-atual'
 
 // localStorage pode não existir (ex.: página dentro do Claude).
@@ -34,7 +35,7 @@ function writeSaved(id: string | undefined) {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('scan')
+  const [tab, setTab] = useState<Tab>('lists')
   const [markets, setMarkets] = useState<Market[]>([])
   const [currentMarketId, setCurrentMarketIdState] = useState<string | undefined>(
     readSaved,
@@ -136,12 +137,14 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <h1>Meu Preço</h1>
-        <MarketBar
-          markets={markets}
-          currentMarketId={currentMarketId}
-          onChange={setCurrentMarketId}
-          onCreate={createMarket}
-        />
+        {(tab !== 'lists' || openBarcode) && (
+          <MarketBar
+            markets={markets}
+            currentMarketId={currentMarketId}
+            onChange={setCurrentMarketId}
+            onCreate={createMarket}
+          />
+        )}
       </header>
 
       <main className="content">
@@ -159,9 +162,18 @@ export default function App() {
             currentMarketId={currentMarketId}
             onCreateMarket={createMarket}
             onClose={closeProduct}
+            onReplace={setOpenBarcode}
           />
         ) : tab === 'scan' ? (
           <ScanView onCode={onScanned} onReceipt={() => setTab('receipt')} />
+        ) : tab === 'lists' ? (
+          <ListsView
+            markets={markets}
+            currentMarketId={currentMarketId}
+            dataVersion={dataVersion}
+            onCreateMarket={createMarket}
+            onOpenProduct={openProduct}
+          />
         ) : tab === 'receipt' ? (
           <ReceiptView
             markets={markets}
@@ -187,6 +199,7 @@ export default function App() {
         {(
           [
             ['scan', 'Escanear', '▦'],
+            ['lists', 'Listas', '✓'],
             ['receipt', 'Cupom', '🧾'],
             ['history', 'Histórico', '☰'],
             ['markets', 'Mercados', '⌂'],
