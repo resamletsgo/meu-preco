@@ -953,3 +953,13 @@ textarea {
 .shop-bar button.link {
   padding: 0 4px;
 }
+
+.receipt-items .warn {
+  margin: 6px 0 0;
+  color: #b45309;
+}
+
+.receipt-items .code-field input {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}

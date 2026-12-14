@@ -3,7 +3,7 @@ import * as db from '../lib/db'
 import { askChoice, askConfirm, askText } from './Dialog'
 import { formatCents, formatDateTime } from '../lib/money'
 import { formatQty, guessProduct, parseItemText, priceMultiplier, type ParsedItem } from '../lib/listText'
-import { ago, cartTotal, estimateTotal, groupPrices, itemPrice } from '../lib/listPrice'
+import { cartTotal, estimateTotal, groupPrices, itemPrice, shortDate } from '../lib/listPrice'
 import { normalizeName } from '../lib/receiptMatch'
 import { lookupProductInfo } from '../lib/onlineServices'
 import type { ListItem, Market, PriceEntry, Product, Purchase, ShoppingList } from '../lib/types'
@@ -155,6 +155,7 @@ function ListDetail({
   const shopping = !!list.shoppingSince
   // O mercado só entra na compra: na lista, o preço é o último pago em qualquer lugar.
   const shopMarket = shopping ? list.marketId : undefined
+  const marketName = (id: string) => markets.find((m) => m.id === id)?.name ?? 'mercado removido'
   const shopMarketName = shopMarket ? markets.find((m) => m.id === shopMarket)?.name ?? 'mercado removido' : undefined
 
   const reload = useCallback(async () => {
@@ -358,6 +359,7 @@ function ListDetail({
               price={i.barcode ? itemPrice(prices.get(i.barcode), shopMarket) : {}}
               shopping={shopping}
               shopMarket={shopMarket}
+              marketName={marketName}
               onEdit={() => setSheet({ kind: 'edit', item: i })}
               onToggle={(s) => toggle(i, s)}
             />
@@ -504,11 +506,12 @@ interface RowProps {
   price: ReturnType<typeof itemPrice>
   shopping: boolean
   shopMarket?: string
+  marketName(id: string): string
   onEdit(): void
   onToggle(s: 'got' | 'missing'): void
 }
 
-function ItemRow({ item, price, shopping, shopMarket, onEdit, onToggle }: RowProps) {
+function ItemRow({ item, price, shopping, shopMarket, marketName, onEdit, onToggle }: RowProps) {
   const q = formatQty(item.qty, item.unit)
   const mult = priceMultiplier(item.qty, item.unit)
   const paid = item.status === 'got' && item.paidCents ? item.paidCents : undefined
@@ -526,13 +529,32 @@ function ItemRow({ item, price, shopping, shopMarket, onEdit, onToggle }: RowPro
             pago {formatCents(paid)}
             {each}
           </span>
-        ) : price.ref ? (
-          <span className="small muted">
-            último{shopping && shopMarket && price.ref.marketId === shopMarket ? ' aqui' : ''}{' '}
-            <strong className="price">{formatCents(price.ref.priceCents)}</strong>
-            {each} · {ago(price.ref.createdAt)}
-            {item.linkGuess && <span className="tag">palpite</span>}
-          </span>
+        ) : price.last ? (
+          <>
+            {shopping && shopMarket && price.here && (
+              <span className="small muted">
+                aqui <strong className="price">{formatCents(price.here.priceCents)}</strong>
+                {each} · {shortDate(price.here.createdAt)}
+              </span>
+            )}
+            <span className="small muted">
+              {shopping && shopMarket && price.last.marketId === shopMarket ? (
+                <>
+                  último aqui <strong className="price">{formatCents(price.last.priceCents)}</strong>
+                  {each} · {shortDate(price.last.createdAt)}
+                </>
+              ) : (
+                <>
+                  último <strong className="price">{formatCents(price.last.priceCents)}</strong>
+                  {each} · {marketName(price.last.marketId)} · {shortDate(price.last.createdAt)}
+                </>
+              )}
+              {item.linkGuess && <span className="tag">palpite</span>}
+            </span>
+            {shopping && shopMarket && !price.here && price.last.marketId !== shopMarket && (
+              <span className="small muted">sem preço aqui ainda</span>
+            )}
+          </>
         ) : (
           <span className="small muted">sem preço salvo</span>
         )}

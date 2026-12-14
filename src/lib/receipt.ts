@@ -1,10 +1,8 @@
 /**
- * Cupom fiscal (NFC-e): tipos e leitura da página da SEFAZ.
+ * Cupom fiscal (DANFE NFC-e impresso): tipos e leitura do texto da foto.
  *
- * O QR code da NFC-e é um endereço da SEFAZ do estado que mostra a nota com
- * todos os itens. O navegador não consegue baixar essa página direto (a SEFAZ
- * não libera CORS), então quem baixa é a função /api/nfce (ver api/nfce.ts) e a
- * leitura do HTML acontece aqui, no aparelho.
+ * O texto vem do leitor de texto que roda no aparelho (ver receiptOcr.ts). Aqui
+ * só entra texto, então tudo pode ser testado sem foto.
  */
 
 export interface ReceiptItem {
@@ -13,8 +11,11 @@ export interface ReceiptItem {
   code?: string
   quantity: number
   unit?: string
+  /** 0 quando o preço não foi lido (a pessoa preenche na revisão). */
   unitPriceCents: number
   totalCents: number
+  /** O que conferir neste item (código que não fecha, conta que não bate...). */
+  warning?: string
 }
 
 export interface Receipt {
@@ -26,7 +27,8 @@ export interface Receipt {
   accessKey?: string
   totalCents?: number
   items: ReceiptItem[]
-  source: 'sefaz' | 'ocr'
+  /** Avisos do cupom inteiro (soma diferente do total, itens sem preço...). */
+  warnings: string[]
 }
 
 // ---------- Números no formato brasileiro ----------
@@ -64,17 +66,6 @@ export function onlyDigits(s: string | undefined | null): string {
   return (s ?? '').replace(/\D/g, '')
 }
 
-/** Tira a chave de acesso (44 dígitos) do endereço do QR code. */
-export function accessKeyFromUrl(url: string): string | undefined {
-  const m = url.match(/(?:^|[^\d])(\d{44})(?:[^\d]|$)/)
-  return m?.[1]
-}
-
-/** O conteúdo do QR parece um QR de NFC-e? */
-export function looksLikeNfceUrl(text: string): boolean {
-  return /^https?:\/\/[^/]+\.gov\.br\//i.test(text.trim()) && (/[?&]p=/i.test(text) || !!accessKeyFromUrl(text))
-}
-
 /** Confere o dígito verificador de EAN-8/UPC-A/EAN-13/GTIN-14. */
 export function isValidGtin(code: string | undefined): code is string {
   if (!code || !/^\d+$/.test(code) || ![8, 12, 13, 14].includes(code.length)) return false
@@ -85,216 +76,289 @@ export function isValidGtin(code: string | undefined): code is string {
   return (10 - (sum % 10)) % 10 === check
 }
 
-// ---------- Página da SEFAZ ----------
 
-const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim()
-
-/** Texto depois do rótulo: "Qtde.: 2" → "2". */
-const afterLabel = (s: string | null | undefined) => clean((s ?? '').replace(/^[^:]*:/, ''))
-
-/**
- * Lê o HTML (ou XML) que a SEFAZ devolve para o QR code. Funciona com o layout
- * usado pela maioria dos estados (tabela "tabResult") e tem uma leitura mais
- * genérica para os demais.
- */
-export function parseSefazDocument(content: string, url?: string): Receipt {
-  const trimmed = content.trimStart()
-  if (trimmed.startsWith('<?xml') || /<nfeProc[\s>]|<NFe[\s>]/.test(trimmed.slice(0, 500))) {
-    return parseNfceXml(content, url)
-  }
-  const doc = new DOMParser().parseFromString(content, 'text/html')
-  const bodyText = clean(doc.body?.textContent)
-
-  let items = parseTabResult(doc)
-  if (!items.length && doc.body) items = parseItemsFromText(blockText(doc.body))
-
-  const marketName =
-    clean(doc.querySelector('#u20, .txtTopo')?.textContent) ||
-    clean(bodyText.match(/(?:Raz[ãa]o Social|Nome \/ Raz[ãa]o Social|Emitente)\s*:?\s*([^\n]+?)\s+CNPJ/i)?.[1]) ||
-    undefined
-
-  const cnpj = onlyDigits(bodyText.match(/CNPJ\s*:?\s*([\d./-]{14,18})/i)?.[1]) || undefined
-  const issued = bodyText.match(/Emiss[ãa]o\s*:?\s*(\d{2}\/\d{2}\/\d{4}[\s\d:]*)/i)?.[1]
-  const total =
-    bodyText.match(/Valor a pagar\s*R?\$?\s*:?\s*([\d.,]+)/i)?.[1] ??
-    bodyText.match(/Valor total\s*R?\$?\s*:?\s*([\d.,]+)/i)?.[1]
-  const totalNum = parseBrNumber(total)
-
-  return {
-    marketName,
-    cnpj: cnpj && cnpj.length === 14 ? cnpj : undefined,
-    issuedAt: issued ? parseBrDateTime(issued) : undefined,
-    accessKey: (url && accessKeyFromUrl(url)) || onlyDigits(doc.querySelector('.chave')?.textContent) || accessKeyFromText(bodyText),
-    totalCents: totalNum != null ? toCents(totalNum) : undefined,
-    items,
-    source: 'sefaz',
-  }
-}
-
-function accessKeyFromText(text: string): string | undefined {
-  const m = text.match(/((?:\d{4}\s?){11})/)
-  const d = onlyDigits(m?.[1])
-  return d.length === 44 ? d : undefined
-}
-
-function parseTabResult(doc: Document): ReceiptItem[] {
-  const rows = doc.querySelectorAll('#tabResult tr')
-  const items: ReceiptItem[] = []
-  rows.forEach((tr) => {
-    const name = clean(tr.querySelector('.txtTit')?.childNodes[0]?.textContent ?? tr.querySelector('.txtTit')?.textContent)
-    if (!name) return
-    const code = onlyDigits(tr.querySelector('.RCod')?.textContent) || undefined
-    const quantity = parseBrNumber(afterLabel(tr.querySelector('.Rqtd')?.textContent)) ?? 1
-    const unit = afterLabel(tr.querySelector('.RUN')?.textContent) || undefined
-    const unitPrice = parseBrNumber(afterLabel(tr.querySelector('.RvlUnit')?.textContent))
-    const total = parseBrNumber(tr.querySelector('.valor')?.textContent)
-    const item = buildItem(name, code, quantity, unit, unitPrice, total)
-    if (item) items.push(item)
-  })
-  return items
-}
-
-function buildItem(
-  name: string,
-  code: string | undefined,
-  quantity: number,
-  unit: string | undefined,
-  unitPrice: number | null,
-  total: number | null,
-): ReceiptItem | null {
-  if (unitPrice == null && total == null) return null
-  const q = quantity > 0 ? quantity : 1
-  const unitPriceCents = toCents(unitPrice ?? total! / q)
-  const totalCents = total != null ? toCents(total) : Math.round(unitPriceCents * q)
-  if (unitPriceCents <= 0) return null
-  return { name, code, quantity: q, unit: unit?.toUpperCase(), unitPriceCents, totalCents }
-}
-
-const BLOCK_TAGS = new Set(['DIV', 'P', 'TR', 'LI', 'BR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'UL', 'SECTION'])
-
-/** Texto do elemento com uma quebra de linha entre blocos (como o innerText). */
-function blockText(root: Node): string {
-  let out = ''
-  const walk = (n: Node) => {
-    if (n.nodeType === 3) out += n.textContent
-    else if (n.nodeType === 1) {
-      const tag = (n as Element).tagName
-      if (tag === 'SCRIPT' || tag === 'STYLE') return
-      const block = BLOCK_TAGS.has(tag)
-      if (block) out += '\n'
-      n.childNodes.forEach(walk)
-      if (block) out += '\n'
+/** Confere os dígitos verificadores do CNPJ. */
+export function isValidCnpj(cnpj: string | undefined): cnpj is string {
+  if (!cnpj || !/^\d{14}$/.test(cnpj) || /^(\d)\1+$/.test(cnpj)) return false
+  const dv = (base: string) => {
+    let w = base.length - 7
+    let sum = 0
+    for (const ch of base) {
+      sum += Number(ch) * w--
+      if (w < 2) w = 9
     }
+    const r = sum % 11
+    return r < 2 ? 0 : 11 - r
   }
-  walk(root)
-  return out
+  const d1 = dv(cnpj.slice(0, 12))
+  const d2 = dv(cnpj.slice(0, 12) + d1)
+  return cnpj.endsWith(`${d1}${d2}`)
+}
+
+/** Confere o dígito verificador da chave de acesso (44 dígitos, módulo 11). */
+export function isValidAccessKey(key: string | undefined): key is string {
+  if (!key || !/^\d{44}$/.test(key)) return false
+  let w = 2
+  let sum = 0
+  for (let i = 42; i >= 0; i--) {
+    sum += Number(key[i]) * w
+    w = w === 9 ? 2 : w + 1
+  }
+  const r = sum % 11
+  return (r < 2 ? 0 : 11 - r) === Number(key[43])
+}
+
+/** Mês e ano de emissão que vêm na chave de acesso ("12/2026"). */
+export function monthFromAccessKey(key: string | undefined): string | undefined {
+  if (!key || key.length !== 44) return undefined
+  return `${key.slice(4, 6)}/20${key.slice(2, 4)}`
+}
+
+// ---------- Foto: caixas de texto → linhas ----------
+
+/** Um pedaço de texto achado na foto, com os 4 cantos da caixa (em pixels). */
+export interface TextBox {
+  text: string
+  box: number[][]
 }
 
 /**
- * Leitura genérica: procura no texto blocos como
- * "ARROZ 5KG (Código: 789...) Qtde.: 1 UN: UN Vl. Unit.: 24,90 Vl. Total 24,90".
+ * Junta os pedaços de texto em linhas, pela altura na foto, da esquerda para a
+ * direita. O leitor devolve cada trecho separado (código, descrição, valores).
  */
-export function parseItemsFromText(text: string): ReceiptItem[] {
-  const flat = text.replace(/[^\S\n]+/g, ' ')
-  const re =
-    /([^()\n]{2,120}?)\s*\(\s*C[óo]digo\s*:\s*([\w.-]+)\s*\)\s*Qtde\.?\s*:?\s*([\d.,]+)\s*UN\s*:?\s*([A-Za-z]{1,6})\s*Vl\.?\s*Unit\.?\s*:?\s*([\d.,]+)\s*Vl\.?\s*Total\s*:?\s*([\d.,]+)/gi
-  const items: ReceiptItem[] = []
-  for (const m of flat.matchAll(re)) {
-    const name = clean(m[1].replace(/^.*Vl\.?\s*Total\s*:?\s*[\d.,]+/i, ''))
-    const item = buildItem(name, onlyDigits(m[2]) || undefined, parseBrNumber(m[3]) ?? 1, m[4], parseBrNumber(m[5]), parseBrNumber(m[6]))
-    if (item) items.push(item)
+export function boxesToLines(boxes: TextBox[]): string[] {
+  const parts = boxes
+    .filter((b) => b.text.trim())
+    .map((b) => {
+      const ys = b.box.map((p) => p[1])
+      const top = Math.min(...ys)
+      const bottom = Math.max(...ys)
+      return { text: b.text.trim(), x: Math.min(...b.box.map((p) => p[0])), y: (top + bottom) / 2, h: bottom - top }
+    })
+    .sort((a, b) => a.y - b.y)
+  const rows: { y: number; h: number; parts: typeof parts }[] = []
+  for (const p of parts) {
+    const row = rows.at(-1)
+    if (row && Math.abs(row.y - p.y) < Math.min(row.h, p.h) * 0.5) row.parts.push(p)
+    else rows.push({ y: p.y, h: p.h, parts: [p] })
   }
-  return items
-}
-
-/** Alguns portais devolvem o XML da nota em vez da página. */
-function parseNfceXml(xml: string, url?: string): Receipt {
-  const doc = new DOMParser().parseFromString(xml, 'application/xml')
-  const tag = (el: Element | Document, name: string) => clean(el.getElementsByTagName(name)[0]?.textContent)
-  const emit = doc.getElementsByTagName('emit')[0]
-  const items: ReceiptItem[] = []
-  for (const det of Array.from(doc.getElementsByTagName('det'))) {
-    const prod = det.getElementsByTagName('prod')[0]
-    if (!prod) continue
-    const ean = tag(prod, 'cEAN')
-    const total = (parseBrNumber(tag(prod, 'vProd')) ?? 0) - (parseBrNumber(tag(prod, 'vDesc')) ?? 0)
-    const item = buildItem(
-      tag(prod, 'xProd'),
-      isValidGtin(ean) ? ean : tag(prod, 'cProd') || undefined,
-      Number(tag(prod, 'qCom')) || 1,
-      tag(prod, 'uCom') || undefined,
-      Number(tag(prod, 'vUnCom')) || null,
-      Math.max(0, total),
-    )
-    if (item) items.push(item)
-  }
-  const idAttr = doc.getElementsByTagName('infNFe')[0]?.getAttribute('Id') ?? ''
-  const issued = tag(doc, 'dhEmi')
-  const total = Number(tag(doc, 'vNF'))
-  return {
-    marketName: emit ? tag(emit, 'xFant') || tag(emit, 'xNome') || undefined : undefined,
-    cnpj: emit ? onlyDigits(tag(emit, 'CNPJ')) || undefined : undefined,
-    issuedAt: issued ? Date.parse(issued) || undefined : undefined,
-    accessKey: onlyDigits(idAttr) || (url && accessKeyFromUrl(url)) || undefined,
-    totalCents: total ? toCents(total) : undefined,
-    items,
-    source: 'sefaz',
-  }
-}
-
-// ---------- Texto lido por OCR (foto do cupom impresso) ----------
-
-const UNITS = 'UN|UND|UNID|KG|G|L|LT|ML|PC|PCT|CX|FD|DZ|BD|SC|GF|LA|PT|FR|M'
-
-/**
- * Tenta montar os itens a partir do texto de uma foto do cupom. É uma leitura
- * aproximada: a pessoa confere tudo na tela de revisão.
- */
-export function parseReceiptText(text: string): Receipt {
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-
-  const qtyRe = new RegExp(
-    `(\\d+(?:[.,]\\d{1,3})?)\\s*(${UNITS})\\.?\\s*[xX×*]\\s*(\\d+[.,]\\d{2,4})\\s+(?:[A-Z]\\d?\\s+)?(\\d+[.,]\\d{2})\\b`,
-    'i',
+  return rows.map((r) =>
+    r.parts
+      .sort((a, b) => a.x - b.x)
+      .map((p) => p.text)
+      .join(' '),
   )
-  const items: ReceiptItem[] = []
-  let pending = ''
-  for (const line of lines) {
-    const m = line.match(qtyRe)
-    if (!m) {
-      // A descrição pode vir numa linha e a quantidade/preço na seguinte.
-      pending = /[A-Za-z]{3}/.test(line) && !/total|cnpj|cpf|valor|troco|pagamento|desconto/i.test(line) ? line : ''
-      continue
+}
+
+// ---------- Texto do cupom → itens ----------
+
+const MONEY = String.raw`\d{1,5}[.,]\d{2}`
+/** Fim da linha do item: "0,515 KG 6,99 3,59" ou "2UN 9,90 19,80" (quantidade e unidade às vezes somem). */
+const VALUES_RE = new RegExp(
+  String.raw`(?:^|\s)(?:(\d{1,4}(?:[.,]\d{1,3})?)\s*([A-Z][A-Z0-9]{0,2})\.?\s+)?(\d{1,5}[.,]\d{2,3})\s+(${MONEY})\s*$`,
+  'i',
+)
+/** Começo da linha do item: código (EAN ou interno) e a descrição. */
+const PRODUCT_RE = /^(\d{1,14})?\s*(.*)$/
+
+/** Arruma números lidos com letras parecidas ("O,00" → "0,00", "9:90" → "9,90", "1、49" → "1,49"). */
+function fixNumbers(line: string): string {
+  return line
+    .replace(/(?<![\d:])(\d{1,5})\s*[:;、，]\s*(\d{2})(?![\d:])/g, '$1,$2')
+    .replace(/\b[Oo](?=[.,]\d)/g, '0')
+    .replace(/(?<=\d[.,]?)[Oo]\b/g, '0')
+}
+
+/** Arruma letras lidas como números no meio das palavras ("PA0" → "PAO", "C0TTA6E" → "COTTAGE"). */
+export function fixWords(text: string): string {
+  const swap: Record<string, string> = { '0': 'O', '1': 'I', '5': 'S', '6': 'G', '8': 'B' }
+  return text
+    // Cada pedaço entre espaços, hífens, pontos e barras é visto separado ("0RAL-B4170").
+    .split(/([\s.\/-])/)
+    .map((word) => {
+      const letters = (word.match(/[A-Za-zÀ-ú]/g) ?? []).length
+      const digits = (word.match(/\d/g) ?? []).length
+      if (letters < 2 || digits === 0 || digits > letters) return word
+      // "0" encostado numa letra vira "O" ("PA0", "0RAL"); os outros só quando estão entre
+      // duas letras ("C0TTA6E"). "500G", "1LT" e "T.200" ficam como estão.
+      // Vários dígitos seguidos entre letras ("C01TAGE") também são letras.
+      word = word.replace(/(?<=[A-Za-zÀ-ú])[01568]{2,3}(?=[A-Za-zÀ-ú])/g, (run) => [...run].map((d) => swap[d]).join(''))
+      return word.replace(/[01568]/g, (d, i: number) => {
+        const isLetter = (c: string | undefined) => !!c && /[A-Za-zÀ-ú]/.test(c)
+        const isDigit = (c: string | undefined) => !!c && /\d/.test(c)
+        const before = word[i - 1]
+        const after = word[i + 1]
+        if (isDigit(before) || isDigit(after)) return d
+        if (isLetter(before) && isLetter(after)) return swap[d]
+        if (d === '0' && (isLetter(before) || isLetter(after))) return 'O'
+        return d
+      })
+    })
+    .join('')
+}
+
+function normalizeUnit(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const u = raw.toUpperCase()
+  if (/^K/.test(u)) return 'KG'
+  if (/^U/.test(u)) return 'UN'
+  if (/^L/.test(u)) return 'L'
+  return u
+}
+
+const cleanName = (s: string) =>
+  fixWords(s.replace(/\s+/g, ' ').trim())
+    // "KG" no fim do nome às vezes sai "KO", "K6"...
+    .replace(/\sK[O06Hh]$/, ' KG')
+
+interface ValuesPart {
+  quantity?: number
+  unit?: string
+  unitPrice: number
+  total: number
+}
+
+const isHeader = (l: string) => /descri|c[óo]d[il1ig][gq9o]/i.test(l) && /qt|un|tota/i.test(l)
+const isItemsEnd = (l: string) => /\bde\s*itens|valor\s*total|valor\s*a\s*pagar|forma\s*(de\s*)?pagamento/i.test(l)
+const isFooterEnd = (l: string) => /FCP|consulte|tributos|chave de acesso/i.test(l)
+
+/**
+ * Lê o DANFE NFC-e no layout em colunas: Código, Descrição, Qtde, Un, Vl.Unit, Vl.Total.
+ *
+ * Com o papel curvo, os valores de um item podem sair na altura do item de cima ou
+ * de baixo. Por isso os itens (código + descrição) e os valores são lidos em duas
+ * filas e juntados pela ordem, e não pela linha.
+ */
+export function parseReceiptLines(rawLines: string[]): Receipt {
+  const lines = rawLines.map((l) => fixNumbers(l.replace(/\s+/g, ' ').trim())).filter(Boolean)
+
+  const headerIdx = lines.findIndex(isHeader)
+  let start = headerIdx + 1
+  if (headerIdx < 0) {
+    const doc = lines.findIndex((l) => /documento auxiliar|nota fiscal/i.test(l))
+    start = doc + 1
+  }
+  let end = lines.findIndex((l, i) => i >= start && isItemsEnd(l))
+  if (end < 0) end = lines.length
+
+  const products: { code?: string; name: string }[] = []
+  const values: ValuesPart[] = []
+  for (const line of lines.slice(start, end)) {
+    let rest = line
+    const v = line.match(VALUES_RE)
+    if (v) {
+      const unitPrice = parseBrNumber(v[3])!
+      const total = parseBrNumber(v[4])!
+      values.push({ quantity: parseBrNumber(v[1]) ?? undefined, unit: normalizeUnit(v[2]), unitPrice, total })
+      rest = line.slice(0, v.index).trim()
     }
-    let desc = line.slice(0, m.index).trim()
-    if (!/[A-Za-z]{3}/.test(desc) && pending) desc = `${pending} ${desc}`.trim()
-    pending = ''
-    // Tira o número do item ("001") e o código do começo.
-    const codeMatch = desc.match(/^(?:\d{1,3}\s+)?(\d{4,14})\s+/)
-    const code = codeMatch?.[1]
-    desc = desc.replace(/^(?:\d{1,3}\s+)?(?:\d{4,14}\s+)?/, '').trim()
-    const item = buildItem(desc || 'Item', code, parseBrNumber(m[1]) ?? 1, m[2], parseBrNumber(m[3]), parseBrNumber(m[4]))
-    if (item) items.push(item)
+    const p = rest.match(PRODUCT_RE)!
+    const name = cleanName(p[2])
+    if ((name.match(/[A-Za-zÀ-ú]/g) ?? []).length >= 3) products.push({ code: p[1], name })
   }
 
-  const joined = lines.join('\n')
-  const cnpj = onlyDigits(joined.match(/CNPJ\s*:?\s*([\d.\s/-]{14,20})/i)?.[1])
-  const cnpjLine = lines.findIndex((l) => /CNPJ/i.test(l))
-  const marketName = lines.slice(0, cnpjLine > 0 ? cnpjLine : 2).find((l) => /[A-Za-z]{3}/.test(l))
-  const totalMatch = joined.match(/(?:valor a pagar|valor total|total)\s*R?\$?\s*:?\s*(\d+[.,]\d{2})/i)
-  const totalNum = parseBrNumber(totalMatch?.[1])
-  const dateMatch = joined.match(/\d{2}\/\d{2}\/\d{4}(?:\s+\d{2}:\d{2}(?::\d{2})?)?/)
+  const warnings: string[] = []
+  if (products.length !== values.length && products.length && values.length) {
+    warnings.push(
+      `Li ${products.length} ${products.length === 1 ? 'item' : 'itens'} e ${values.length} ${values.length === 1 ? 'preço' : 'preços'}: confira se cada preço ficou no item certo.`,
+    )
+  }
+
+  const items: ReceiptItem[] = products.map((p, i) => {
+    const v = values[i]
+    const notes: string[] = []
+    if (p.code && p.code.length >= 8 && !isValidGtin(p.code)) notes.push('o código de barras não fecha; confira os números')
+    if (!v) {
+      notes.push('preço não encontrado na foto')
+      return { name: p.name, code: p.code, quantity: 1, unitPriceCents: 0, totalCents: 0, warning: notes.join('; ') }
+    }
+    let quantity = v.quantity && v.quantity > 0 ? v.quantity : undefined
+    let unitPrice = v.unitPrice
+    if (!quantity) quantity = Math.max(1, Math.round((v.total / unitPrice) * 1000) / 1000)
+    // Vl.Total = Qtde × Vl.Unit (cortado nos centavos). Se não bater, alguma coisa foi mal lida.
+    const expected = quantity * unitPrice
+    if (Math.abs(expected - v.total) >= 0.02) {
+      if (Number.isInteger(quantity) && Math.abs((v.total / quantity) * 100 - Math.round((v.total / quantity) * 100)) < 0.001) {
+        unitPrice = v.total / quantity
+      }
+      notes.push('a conta quantidade × preço não bate com o total; confira')
+    }
+    return {
+      name: p.name,
+      code: p.code,
+      quantity,
+      unit: v.unit,
+      unitPriceCents: toCents(unitPrice),
+      totalCents: toCents(v.total),
+      warning: notes.length ? notes.join('; ') : undefined,
+    }
+  })
+  const missing = values.length - products.length
+  if (missing > 0) warnings.push(`Sobraram ${missing} ${missing === 1 ? 'preço' : 'preços'} sem item: use "+ Adicionar item" se faltou algum.`)
+
+  // ----- Cabeçalho e rodapé -----
+  let accessKey: string | undefined
+  for (const l of lines) {
+    const digits = onlyDigits(l.replace(/[Oo]/g, '0'))
+    const m = digits.match(/\d{44}/)
+    if (m && isValidAccessKey(m[0])) {
+      accessKey = m[0]
+      break
+    }
+    // Chave com algum número mal lido: ainda serve para avisar de cupom repetido.
+    if (!accessKey && digits.length === 44) accessKey = digits
+  }
+
+  // "CNPJ" às vezes sai "CHPJ"; o número tem o formato 00.000.000/0000-00.
+  const headerEnd = Math.max(0, lines.findIndex((l) => /documento auxiliar|nota fiscal/i.test(l)))
+  const cnpjLineIdx = lines.findIndex(
+    (l, i) => /C\s*[NHM]\s*P\s*[JIL1]/i.test(l) || (i <= headerEnd && /\d{2,3}[.,]?\d{3}\s*\/\s*\d{4}/.test(l)),
+  )
+  const cnpjLine = cnpjLineIdx >= 0 ? lines[cnpjLineIdx] : ''
+  const afterCnpj = cnpjLine.replace(/^.*?C\s*[NHM]\s*P\s*[JIL1]\s*[:.]?\s*/i, '')
+  const cnpjMatch = afterCnpj.replace(/[Oo](?=[\d./-])/g, '0').match(/^[\d.\s/-]{14,24}/)
+  let cnpj = onlyDigits(cnpjMatch?.[0]).slice(0, 14)
+  const keyCnpj = accessKey?.slice(6, 20)
+  if (!isValidCnpj(cnpj) && isValidCnpj(keyCnpj)) cnpj = keyCnpj
+
+  // O nome vem na mesma linha do CNPJ ou na de cima (depende do mercado).
+  const sameLine = cleanMarketName(afterCnpj.slice(cnpjMatch?.[0].length ?? 0).replace(/\b(IE|I\.E\.|TE)\s*:.*$/i, ''))
+  const above = cnpjLineIdx > 0 ? cleanMarketName(lines[cnpjLineIdx - 1]) : ''
+  const marketName = (sameLine.replace(/[^A-Za-z]/g, '').length >= 5 ? sameLine : above) || undefined
+
+  let totalCents: number | undefined
+  const footer = []
+  for (let i = end; i < lines.length && !isFooterEnd(lines[i]); i++) footer.push(lines[i])
+  for (const m of footer.join(' ').matchAll(new RegExp(String.raw`(?<![\d.,])(${MONEY})(?![\d.,])`, 'g'))) {
+    const c = toCents(parseBrNumber(m[1])!)
+    if (totalCents === undefined || c > totalCents) totalCents = c
+  }
+  const sum = items.reduce((s, i) => s + i.totalCents, 0)
+  if (totalCents !== undefined && items.length && Math.abs(sum - totalCents) > 1) {
+    warnings.push(
+      `A soma dos itens (R$ ${(sum / 100).toFixed(2).replace('.', ',')}) é diferente do total do cupom (R$ ${(totalCents / 100).toFixed(2).replace('.', ',')}).`,
+    )
+  }
+
+  // A data sai do texto original (a arrumação dos números mexe em "10:47").
+  const rawJoined = rawLines.join('\n')
+  const dateMatch = rawJoined.match(/\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}(?::\d{2})?/) ?? rawJoined.match(/\d{2}\/\d{2}\/\d{4}/)
 
   return {
     marketName,
     cnpj: cnpj.length === 14 ? cnpj : undefined,
     issuedAt: dateMatch ? parseBrDateTime(dateMatch[0]) : undefined,
-    accessKey: accessKeyFromText(joined),
-    totalCents: totalNum != null ? toCents(totalNum) : undefined,
+    accessKey,
+    totalCents,
     items,
-    source: 'ocr',
+    warnings,
   }
+}
+
+function cleanMarketName(s: string): string {
+  return s
+    .replace(/[^A-Za-zÀ-ú\d&.\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*\b(LTDA|LIDA|LTOA|EIRELI|EPP|ME|S\.?A\.?)\.?\s*$/i, '')
+    .trim()
 }

@@ -13,14 +13,14 @@ App para usar no celular dentro do mercado: aponte a câmera para o código de b
 - **Comparação**: enquanto você digita o preço, mostra quanto está mais caro ou mais barato que o melhor preço de outro mercado, e se subiu ou baixou desde a última vez neste mercado. Na tela do produto aparecem o último preço, o menor preço e uma tabela por mercado (último e menor).
 - **Histórico** de todos os produtos consultados, com busca por nome ou código.
 - **Nome do produto** preenchido automaticamente pelo [Open Food Facts](https://br.openfoodfacts.org/) quando o produto está lá (precisa de internet; se não achar, é só digitar).
-- **Cupom fiscal** (aba Cupom): lê o QR code da NFC-e e traz de uma vez todos os itens, o mercado (com CNPJ) e os preços. Antes de salvar, mostra uma tela de revisão para corrigir nome, quantidade, preço e a qual produto cada item corresponde, com a comparação de cada item com os preços já salvos e uma comparação geral (total da compra, quanto teria gasto comprando cada item no mercado mais barato e quanto os mesmos itens custariam em cada outro mercado). Se o QR não for lido, dá para ler o texto da foto (OCR, mais lento e menos preciso).
+- **Cupom fiscal** (aba Cupom): lê a foto do cupom impresso (DANFE NFC-e) e traz de uma vez os itens (código de barras, nome e preço unitário), o mercado (com CNPJ) e a data. Antes de salvar, mostra uma tela de revisão para corrigir nome, quantidade, preço e a qual produto cada item corresponde, com a comparação de cada item com os preços já salvos e uma comparação geral (total da compra, quanto teria gasto comprando cada item no mercado mais barato e quanto os mesmos itens custariam em cada outro mercado).
 - **Listas de compras** (aba Listas): várias listas; adicione itens digitando ("arroz 5kg", "leite 2", "pão"; o app entende quantidade e unidade), pelo código de barras ou colando uma lista do WhatsApp (um item por linha). Avisa de item repetido (somar ou adicionar como novo), permite editar e mover itens entre listas. O app abre na aba Listas. Cada item mostra o **último preço pago** (há quantos dias) e o total da linha (preço × quantidade), além do total estimado da lista. A lista não depende de mercado. Itens digitados são ligados pelo nome ao produto salvo (marcado como "palpite"; dá para trocar).
 - **Vincular código de barras**: um produto sem código (que veio do cupom ou da lista) pode ganhar o código de barras lido pela câmera, na tela do produto ou no item da lista. Os preços dele passam para o código, e da próxima vez que você escanear o produto aparece o histórico.
 - **Modo Compra**: ao ir às compras você escolhe o mercado; marque cada item com ✓ (peguei) ou ✕ (não achei) e, se quiser, digite o preço pago, que entra no histórico de preços do produto. Ao finalizar, o que foi pego sai da lista, o que faltou continua, vai para outra lista ou sai, e a compra fica em **Compras anteriores**.
 - **Nuvem** (aba Mercados): entre com a conta Google e mercados, produtos, preços, cupons e listas ficam guardados num banco Postgres gratuito (Neon), em qualquer aparelho em que você entrar com a mesma conta.
 - **Backup**: exporta e importa os dados em um arquivo JSON (aba Mercados).
 
-Os dados ficam primeiro no aparelho, no IndexedDB do navegador, e o app funciona sem internet. Se a nuvem estiver ligada, cada alteração entra numa fila e sobe para o banco quando houver internet. Fora isso, só saem do aparelho o código do produto na consulta de nome ao Open Food Facts e o endereço do QR code do cupom (veja abaixo).
+Os dados ficam primeiro no aparelho, no IndexedDB do navegador, e o app funciona sem internet. Se a nuvem estiver ligada, cada alteração entra numa fila e sobe para o banco quando houver internet. Fora isso, só saem do aparelho o código do produto na consulta de nome ao Open Food Facts. A foto do cupom é lida no próprio aparelho e não fica salva.
 
 ### Banco na nuvem (Neon pela Vercel) com login Google
 
@@ -36,12 +36,13 @@ Versão anterior com senha: os dados que já estavam na nuvem (tabela `meu_preco
 
 ### Como funciona a leitura do cupom
 
-O QR code da NFC-e é um link para a página da SEFAZ do estado com a nota completa. O navegador não pode abrir essa página direto (a SEFAZ não libera CORS), então o app chama a função `api/nfce.ts`, que roda na Vercel (região São Paulo), baixa a página e devolve o HTML. Os itens são lidos no próprio aparelho (`src/lib/receipt.ts`). A função só aceita endereços `*.gov.br` e não guarda nada.
+A foto é lida no próprio aparelho com o [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) (modelos ONNX rodando em WebAssembly, pelo pacote [`@gutenye/ocr-browser`](https://github.com/gutenye/ocr)). É grátis, não usa servidor e a foto não sai do celular.
 
-- Funciona no app publicado na **Vercel**. No GitHub Pages e na versão de teste em arquivo único não há função, então só a leitura do texto da foto (OCR) funciona.
-- O leitor entende o layout de página usado pela maioria dos estados (PR, RS, SP, BA e outros) e tem uma leitura genérica para os demais. Se a página do seu estado não for reconhecida, o app avisa.
+- Na primeira leitura o navegador baixa o leitor (uns 25 MB). Ele fica guardado pelo service worker e depois funciona sem internet. Ele não entra na instalação do app, então quem não usa o cupom não baixa nada.
+- O texto vira itens em `src/lib/receipt.ts`, para o layout em colunas Código, Descrição, Qtde, Un, Vl.Unit e Vl.Total. Com o papel curvo os valores podem sair na altura do item vizinho, por isso itens e valores são juntados pela ordem, não pela linha. Cada item é conferido (dígito do EAN, quantidade × preço = total) e a soma é comparada com o Valor total; o que não bate aparece como aviso na revisão.
+- CNPJ, mês e ano também saem da chave de acesso de 44 números, que serve para corrigir um CNPJ mal lido e para avisar de cupom repetido. Se a data não aparecer na foto, a pessoa ajusta na revisão.
 - Produtos do cupom com EAN ficam ligados ao mesmo produto que você escaneia. Itens com código interno do mercado (ex.: hortifrúti) viram produtos "sem código de barras", e o app lembra esse código para ligar automaticamente no próximo cupom do mesmo mercado.
-- O OCR usa o [Tesseract.js](https://tesseract.projectnaptha.com/), que roda no aparelho; na primeira vez baixa cerca de 15 MB.
+- Os testes usam o texto lido de duas fotos reais (`src/lib/fixtures/`).
 
 ## Como rodar no computador
 
@@ -108,7 +109,7 @@ src/
   components/
     MarketBar.tsx         seletor "Estou no:" do topo
     ScanView.tsx          câmera, foto e código digitado
-    ReceiptView.tsx       leitura do cupom fiscal (QR code, foto, link)
+    ReceiptView.tsx       leitura do cupom fiscal (foto)
     ReceiptReview.tsx     revisão dos itens do cupom e comparação geral
     ProductView.tsx       registrar preço, comparação e histórico do produto
     HistoryView.tsx       lista de produtos consultados
@@ -120,13 +121,12 @@ src/
     compare.ts            cálculo de último preço, menor preço e resumo por mercado
     money.ts              leitura e formatação de valores em reais
     scanner.ts            leitura de códigos (BarcodeDetector + ZXing)
-    receipt.ts            leitura da página/XML da SEFAZ e do texto do cupom (OCR)
+    receipt.ts            texto da foto do cupom → mercado, data e itens
     receiptMatch.ts       liga itens do cupom aos produtos e calcula a comparação
-    receiptSources.ts     busca na SEFAZ (via api/nfce) e OCR (Tesseract.js)
-api/
-  nfce.ts                 função da Vercel que baixa a página da NFC-e
-  sync.ts                 função da Vercel que guarda os dados no banco Neon
+    receiptOcr.ts         leitor de texto da foto (PaddleOCR no navegador)
     onlineServices.ts     nome do produto (Open Food Facts) e ponto de extensão para preços online
+api/
+  sync.ts                 função da Vercel que guarda os dados no banco Neon
 ```
 
 ## Próximos passos: busca de preços online

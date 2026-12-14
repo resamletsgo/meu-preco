@@ -56,6 +56,13 @@ export function cartTotal(items: ListItem[]) {
   )
 }
 
+/** Data curta do preço: "12/12", ou "12/12/25" se for de outro ano. */
+export function shortDate(ts: number, now = Date.now()): string {
+  const d = new Date(ts)
+  const sameYear = d.getFullYear() === new Date(now).getFullYear()
+  return d.toLocaleDateString('pt-BR', sameYear ? { day: '2-digit', month: '2-digit' } : { day: '2-digit', month: '2-digit', year: '2-digit' })
+}
+
 /** "hoje", "ontem", "há 12 dias", ou a data. */
 export function ago(ts: number, now = Date.now()): string {
   const day = (t: number) => Math.floor((t - new Date(t).getTimezoneOffset() * 60000) / 86400000)
