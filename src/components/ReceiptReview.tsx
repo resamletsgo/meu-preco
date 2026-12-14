@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getImportedReceipt, listAllPrices, listProducts, saveReceipt, setMarketCnpj, type ReceiptLine } from '../lib/db'
-import { formatCents, formatDate, formatDateTime, parsePriceToCents } from '../lib/money'
-import { parseBrNumber, type Receipt } from '../lib/receipt'
+import { formatCents, formatDate, parsePriceToCents } from '../lib/money'
+import { isValidGtin, monthFromAccessKey, parseBrNumber, type Receipt } from '../lib/receipt'
 import { compareReceipt, matchMarket, matchProduct, newProductKey, receiptAlias } from '../lib/receiptMatch'
 import type { ImportedReceipt, Market, PriceEntry, Product } from '../lib/types'
 
@@ -25,10 +25,16 @@ interface Row {
   unitPrice: string
   /** Produto escolhido (código de barras / chave). */
   barcode: string
+  warning?: string
 }
 
 const NEW_MARKET = '__novo__'
 const centsToInput = (c: number) => (c / 100).toFixed(2).replace('.', ',')
+/** Data no formato do campo de data ("2026-12-12"), no fuso do aparelho. */
+const toDateInput = (ts: number) => {
+  const d = new Date(ts)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 const qtyToInput = (q: number) => String(Math.round(q * 1000) / 1000).replace('.', ',')
 
 export function ReceiptReview({
@@ -57,6 +63,8 @@ export function ReceiptReview({
     matchedMarket?.id ?? (receipt.marketName ? NEW_MARKET : currentMarketId ?? ''),
   )
   const [newMarketName, setNewMarketName] = useState(receipt.marketName ?? '')
+  const [today] = useState(() => toDateInput(Date.now()))
+  const [purchaseDate, setPurchaseDate] = useState(() => (receipt.issuedAt ? toDateInput(receipt.issuedAt) : today))
   const marketId = marketChoice === NEW_MARKET ? undefined : marketChoice || undefined
 
   // Carrega produtos e preços já salvos e sugere o produto de cada item.
@@ -78,8 +86,9 @@ export function ReceiptReview({
             code: it.code,
             unit: it.unit,
             quantity: qtyToInput(it.quantity),
-            unitPrice: centsToInput(it.unitPriceCents),
+            unitPrice: it.unitPriceCents ? centsToInput(it.unitPriceCents) : '',
             barcode: matchProduct(it, prods, receipt.cnpj).barcode,
+            warning: it.warning,
           })),
         )
       },
@@ -147,7 +156,10 @@ export function ReceiptReview({
       }
       await saveReceipt(mid, [...lines.values()], {
         key: receipt.accessKey,
-        issuedAt: receipt.issuedAt,
+        issuedAt:
+          receipt.issuedAt && toDateInput(receipt.issuedAt) === purchaseDate
+            ? receipt.issuedAt
+            : Date.parse(`${purchaseDate}T12:00:00-03:00`) || undefined,
         totalCents: comparison.totalCents,
       })
       await onMarketsChanged()
@@ -179,11 +191,12 @@ export function ReceiptReview({
       ) : (
         <div className="card">
           <h2>Cupom fiscal</h2>
-          {receipt.source === 'ocr' && (
-            <p className="verdict same">
-              Lido pelo texto da foto: confira nomes, quantidades e preços antes de salvar.
+          <p className="verdict same">Lido da foto: confira códigos, nomes, quantidades e preços antes de salvar.</p>
+          {receipt.warnings.map((w) => (
+            <p key={w} className="verdict worse">
+              {w}
             </p>
-          )}
+          ))}
           {already && (
             <p className="verdict worse">
               Este cupom já foi importado em {formatDate(already.importedAt)}. Salvar de novo duplica os preços.
@@ -209,9 +222,25 @@ export function ReceiptReview({
               aria-label="Nome do novo mercado"
             />
           )}
+          <label className="field">
+            <span className="muted small">Data da compra</span>
+            <input
+              type="date"
+              value={purchaseDate}
+              max={today}
+              disabled={!!saved}
+              onChange={(e) => setPurchaseDate(e.target.value)}
+            />
+          </label>
+          {!receipt.issuedAt && (
+            <p className="muted small">
+              A data não apareceu na foto
+              {monthFromAccessKey(receipt.accessKey) ? ` (pela chave, o cupom é de ${monthFromAccessKey(receipt.accessKey)})` : ''}
+              . Ajuste se não foi hoje.
+            </p>
+          )}
           <p className="muted small">
             {receipt.marketName && marketChoice !== NEW_MARKET && <>No cupom: {receipt.marketName}. </>}
-            {receipt.issuedAt && <>Compra em {formatDateTime(receipt.issuedAt)}. </>}
             {rows.length} {rows.length === 1 ? 'item' : 'itens'}
             {receipt.totalCents != null && <>, total no cupom {formatCents(receipt.totalCents)}</>}.
           </p>
@@ -247,6 +276,25 @@ export function ReceiptReview({
                   aria-label="Nome do item"
                 />
               </div>
+              {r.warning && !saved && <p className="small warn">⚠ {r.warning}</p>}
+              <label className="field code-field">
+                <span className="muted small">Código {r.code && isValidGtin(r.code) ? '(código de barras ✓)' : ''}</span>
+                <input
+                  inputMode="numeric"
+                  value={r.code ?? ''}
+                  disabled={!!saved}
+                  placeholder="sem código"
+                  onChange={(e) => {
+                    const code = e.target.value.replace(/\D/g, '') || undefined
+                    update(r.id, {
+                      code,
+                      barcode: matchProduct({ name: r.name, code, quantity: 1, unitPriceCents: 0, totalCents: 0 }, products, receipt.cnpj)
+                        .barcode,
+                      warning: undefined,
+                    })
+                  }}
+                />
+              </label>
               <div className="item-nums">
                 <label>
                   <span className="muted small">Qtd{r.unit ? ` (${r.unit})` : ''}</span>
